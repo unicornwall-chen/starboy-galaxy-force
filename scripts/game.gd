@@ -1,0 +1,184 @@
+extends Node
+## 全域：關卡資料、音效、存檔、共用小工具
+
+const STAGES := [
+	{"name": "ORBITAL DEFENSE", "bg": "bg_stage_01_orbital_defense", "boss": "boss_01_iron_vulture", "boss_name": "IRON VULTURE"},
+	{"name": "ASTEROID BELT", "bg": "bg_stage_02_asteroid_belt", "boss": "boss_02_asteroid_crusher", "boss_name": "ASTEROID CRUSHER"},
+	{"name": "NEBULA CITADEL", "bg": "bg_stage_03_nebula_citadel", "boss": "boss_03_void_leviathan", "boss_name": "VOID LEVIATHAN"},
+	{"name": "FROST RING", "bg": "bg_stage_04_frost_ring", "boss": "boss_04_frost_valkyrie", "boss_name": "FROST VALKYRIE"},
+	{"name": "INFERNO SECTOR", "bg": "bg_stage_05_inferno_sector", "boss": "boss_05_inferno_phoenix", "boss_name": "INFERNO PHOENIX"},
+	{"name": "ABANDONED SHIPYARD", "bg": "bg_stage_06_abandoned_shipyard", "boss": "boss_06_gemini_dreadnought", "boss_name": "GEMINI DREADNOUGHT"},
+	{"name": "TEMPEST GAS GIANT", "bg": "bg_stage_07_tempest_gas_giant", "boss": "boss_07_tempest_carrier", "boss_name": "TEMPEST CARRIER"},
+	{"name": "DARK MATTER RIFT", "bg": "bg_stage_08_dark_matter_rift", "boss": "boss_08_phantom_eye", "boss_name": "PHANTOM EYE"},
+	{"name": "IMPERIAL STAR GATE", "bg": "bg_stage_09_imperial_star_gate", "boss": "boss_09_judgment_bastion", "boss_name": "JUDGMENT BASTION"},
+	{"name": "VOID THRONE CORE", "bg": "bg_stage_10_void_throne_core", "boss": "boss_10_emperor_omega", "boss_name": "EMPEROR OMEGA"},
+]
+
+const SAVE_PATH := "user://save.cfg"
+
+var autotest := 0          # >0 = 自動測試（自動駕駛＋截圖）
+var bgm_on := true
+var sfx_on := true
+var high_score := 0
+var unlocked := 1
+var coins := 0
+var stars := {}            # stage_index(str) -> 最佳星數
+
+var _bgm: AudioStreamPlayer
+var _sfx: Array = []
+var _sfx_i := 0
+var _last_play := {}
+var _cur_bgm := ""
+var _tex_cache := {}
+var explosion_frames: SpriteFrames
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_bgm = AudioStreamPlayer.new()
+	_bgm.volume_db = -8.0
+	add_child(_bgm)
+	for i in 14:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		_sfx.append(p)
+	explosion_frames = SpriteFrames.new()
+	explosion_frames.add_animation("boom")
+	explosion_frames.set_animation_loop("boom", false)
+	explosion_frames.set_animation_speed("boom", 16)
+	for i in range(1, 5):
+		explosion_frames.add_frame("boom", tex("vfx_explosion_0%d" % i))
+	load_save()
+
+# ---------- 資源 ----------
+func tex(name: String) -> Texture2D:
+	if not _tex_cache.has(name):
+		_tex_cache[name] = load("res://assets/sprites/%s.png" % name)
+	return _tex_cache[name]
+
+func bg_tex(name: String) -> Texture2D:
+	return load("res://assets/bg/%s.jpg" % name)
+
+# ---------- 音樂 ----------
+func play_bgm(name: String, loop := true) -> void:
+	if name == _cur_bgm and _bgm.playing:
+		return
+	_cur_bgm = name
+	var s: AudioStreamOggVorbis = load("res://assets/audio/%s.ogg" % name)
+	s.loop = loop
+	_bgm.stream = s
+	if bgm_on:
+		_bgm.play()
+
+func stop_bgm() -> void:
+	_bgm.stop()
+	_cur_bgm = ""
+
+func set_bgm_on(v: bool) -> void:
+	bgm_on = v
+	if v and _bgm.stream:
+		_bgm.play()
+	else:
+		_bgm.stop()
+	save()
+
+func set_sfx_on(v: bool) -> void:
+	sfx_on = v
+	save()
+
+func sfx(name: String, vol_db := 0.0, min_gap := 0.04) -> void:
+	if not sfx_on:
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(_last_play.get(name, -1.0)) < min_gap:
+		return
+	_last_play[name] = now
+	var p: AudioStreamPlayer = _sfx[_sfx_i]
+	_sfx_i = (_sfx_i + 1) % _sfx.size()
+	p.stream = load("res://assets/audio/%s.ogg" % name)
+	p.volume_db = vol_db
+	p.play()
+
+# ---------- 存檔 ----------
+func load_save() -> void:
+	var c := ConfigFile.new()
+	if c.load(SAVE_PATH) != OK:
+		return
+	high_score = c.get_value("p", "high_score", 0)
+	unlocked = c.get_value("p", "unlocked", 1)
+	coins = c.get_value("p", "coins", 0)
+	stars = c.get_value("p", "stars", {})
+	bgm_on = c.get_value("p", "bgm_on", true)
+	sfx_on = c.get_value("p", "sfx_on", true)
+
+func save() -> void:
+	if autotest > 0:
+		return
+	var c := ConfigFile.new()
+	c.set_value("p", "high_score", high_score)
+	c.set_value("p", "unlocked", unlocked)
+	c.set_value("p", "coins", coins)
+	c.set_value("p", "stars", stars)
+	c.set_value("p", "bgm_on", bgm_on)
+	c.set_value("p", "sfx_on", sfx_on)
+	c.save(SAVE_PATH)
+
+# ---------- UI 小工具 ----------
+func label(text: String, size: int, color := Color.WHITE, outline := 6) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", Color(0.02, 0.05, 0.15))
+	l.add_theme_constant_override("outline_size", outline)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+func button(text: String, gold := false, w := 420, h := 84, fs := 34) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(w, h)
+	b.size = Vector2(w, h)
+	b.add_theme_font_size_override("font_size", fs)
+	var top := Color(1.0, 0.78, 0.25) if gold else Color(0.16, 0.45, 0.85)
+	var border := Color(1.0, 0.93, 0.6) if gold else Color(0.45, 0.8, 1.0)
+	var fc := Color(0.2, 0.1, 0.0) if gold else Color.WHITE
+	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = top.darkened(0.25) if st == "pressed" else (top.lightened(0.1) if st == "hover" else top)
+		if st == "disabled":
+			sb.bg_color = Color(0.25, 0.28, 0.35)
+		sb.border_color = border
+		sb.set_border_width_all(4)
+		sb.set_corner_radius_all(16)
+		sb.shadow_color = Color(0, 0, 0, 0.45)
+		sb.shadow_size = 6
+		b.add_theme_stylebox_override(st, sb)
+	b.add_theme_color_override("font_color", fc)
+	b.add_theme_color_override("font_hover_color", fc)
+	b.add_theme_color_override("font_pressed_color", fc)
+	b.add_theme_color_override("font_focus_color", fc)
+	b.pressed.connect(func(): sfx("sfx_14_ui_click", -4))
+	return b
+
+func icon_button(texname: String, s := 84) -> TextureButton:
+	var b := TextureButton.new()
+	b.texture_normal = tex(texname)
+	b.ignore_texture_size = true
+	b.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	b.custom_minimum_size = Vector2(s, s)
+	b.size = Vector2(s, s)
+	b.pressed.connect(func(): sfx("sfx_14_ui_click", -4))
+	return b
+
+func panel(w: float, h: float) -> Panel:
+	var p := Panel.new()
+	p.size = Vector2(w, h)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.1, 0.22, 0.94)
+	sb.border_color = Color(0.35, 0.75, 1.0)
+	sb.set_border_width_all(4)
+	sb.set_corner_radius_all(22)
+	sb.shadow_color = Color(0, 0, 0, 0.6)
+	sb.shadow_size = 12
+	p.add_theme_stylebox_override("panel", sb)
+	return p

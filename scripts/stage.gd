@@ -1,0 +1,583 @@
+extends Node2D
+## 關卡主控：背景捲動、出怪時間軸、碰撞、道具、頭目、結算
+## 10 關共用同一套邏輯，依 L（0~9）調整敵人血量、彈速、彈數與出怪密度
+
+const BulletScript = preload("res://scripts/bullet.gd")
+const EnemyScript = preload("res://scripts/enemy.gd")
+const BossScript = preload("res://scripts/boss.gd")
+const PlayerScript = preload("res://scripts/player.gd")
+const PickupScript = preload("res://scripts/pickup.gd")
+const HudScript = preload("res://scripts/hud.gd")
+
+var main
+var stage_index := 0
+var L := 0
+var data: Dictionary
+
+var bg: Sprite2D
+var bg_off := 0.0
+var world: Node2D
+var lay_enemy: Node2D
+var lay_pick: Node2D
+var lay_pb: Node2D
+var lay_eb: Node2D
+var lay_fx: Node2D
+var player
+var hud
+var boss = null
+
+var enemies: Array = []
+var pbullets: Array = []
+var ebullets: Array = []
+var pickups: Array = []
+
+var events: Array = []
+var ev_i := 0
+var wave_t := 0.0
+var end_t := 0.0
+var play_time := 0.0
+var state := "intro"   # intro, play, warning, boss, boss_dying, clear, dead
+var state_t := 0.0
+var score := 0
+var coins_run := 0
+var kills := 0
+var spawned := 0
+var hp_lost := 0
+var shake := 0.0
+var rng := RandomNumberGenerator.new()
+var shots_taken := {}
+
+func _ready() -> void:
+	L = stage_index
+	data = Game.STAGES[stage_index]
+	rng.seed = 1000 + stage_index
+
+	bg = Sprite2D.new()
+	bg.texture = Game.bg_tex(data.bg)
+	bg.centered = false
+	bg.region_enabled = true
+	bg.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	bg.region_rect = Rect2(0, 0, 720, 1280)
+	bg.modulate = Color(0.55, 0.58, 0.68)
+	add_child(bg)
+	_add_starfield()
+
+	world = Node2D.new()
+	add_child(world)
+	lay_pick = Node2D.new(); world.add_child(lay_pick)
+	lay_enemy = Node2D.new(); world.add_child(lay_enemy)
+	lay_pb = Node2D.new(); world.add_child(lay_pb)
+	player = PlayerScript.new()
+	player.stage = self
+	player.power = mini(4, 1 + L / 2)
+	player.position = Vector2(360, 1450)
+	world.add_child(player)
+	lay_eb = Node2D.new(); world.add_child(lay_eb)
+	lay_fx = Node2D.new(); world.add_child(lay_fx)
+
+	hud = HudScript.new()
+	hud.stage = self
+	add_child(hud)
+	hud.refresh()
+	hud.show_center("STAGE %02d\n%s" % [stage_index + 1, data.name], 1.8, 50)
+
+	_build_events()
+	Game.play_bgm("bgm_03_stage_01_05" if stage_index < 5 else "bgm_04_stage_06_10")
+	var tw := create_tween()
+	tw.tween_property(player, "position:y", 1060.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if Game.autotest > 0:
+		Engine.time_scale = 2.0
+
+func _add_starfield() -> void:
+	var p := CPUParticles2D.new()
+	p.texture = Game.tex("dot")
+	p.amount = 40
+	p.lifetime = 2.5
+	p.preprocess = 2.5
+	p.position = Vector2(360, -20)
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	p.emission_rect_extents = Vector2(380, 10)
+	p.direction = Vector2.DOWN
+	p.spread = 0.0
+	p.gravity = Vector2.ZERO
+	p.initial_velocity_min = 380.0
+	p.initial_velocity_max = 900.0
+	p.scale_amount_min = 0.12
+	p.scale_amount_max = 0.35
+	p.color = Color(0.8, 0.9, 1.0, 0.55)
+	add_child(p)
+
+# ================= 出怪時間軸 =================
+func _ev(t: float, kind: String, pos: Vector2, params := {}) -> void:
+	events.append({"t": t, "kind": kind, "pos": pos, "p": params})
+
+func _build_events() -> void:
+	var seq := ["line", "line", "sine", "inter", "kami", "v", "carrier", "gunship", "sine2", "inter",
+		"kami", "line3", "MINI", "gunship2", "carrier", "sine2", "inter", "kami", "v", "line3", "gunship"]
+	var extra := ["line", "sine", "kami", "inter", "v"]
+	for i in L / 2:
+		seq.insert(rng.randi_range(2, seq.size() - 1), extra[rng.randi() % extra.size()])
+	var gap := 2.7 * (1.0 - 0.035 * L)
+	var T := 2.5
+	for w in seq:
+		match w:
+			"line":
+				var x := rng.randf_range(120, 600)
+				for k in 5 + L / 3:
+					_ev(T + k * 0.42, "scout", Vector2(x, -60))
+			"line3":
+				for c in 3:
+					var x := 150.0 + c * 210.0
+					for k in 4:
+						_ev(T + k * 0.3 + c * 0.5, "scout", Vector2(x, -60))
+			"sine":
+				var x := rng.randf_range(200, 520)
+				for k in 6:
+					_ev(T + k * 0.28, "scout", Vector2(x, -60), {"amp": 140.0, "freq": 2.4, "spd": 240.0})
+			"sine2":
+				for k in 6:
+					_ev(T + k * 0.28, "scout", Vector2(220, -60), {"amp": 120.0, "freq": 2.4, "spd": 240.0})
+					_ev(T + k * 0.28, "scout", Vector2(500, -60), {"amp": -120.0, "freq": 2.4, "spd": 240.0})
+			"v":
+				var xs := [360, 300, 420, 240, 480, 180, 540]
+				for k in xs.size():
+					_ev(T + (k + 1) / 2 * 0.25, "scout", Vector2(xs[k], -60), {"spd": 300.0})
+			"inter":
+				var n := 2 + (1 if L >= 3 else 0)
+				for k in n:
+					_ev(T + k * 0.4, "interceptor", Vector2(180 + k * (360.0 / maxf(1, n - 1)), -80), {"ty": rng.randf_range(240, 380)})
+			"kami":
+				for k in 3 + L / 3:
+					_ev(T + k * 0.45, "kamikaze", Vector2(rng.randf_range(80, 640), -60))
+			"carrier":
+				var dir := 1 if rng.randf() < 0.5 else -1
+				_ev(T, "carrier", Vector2(-120 if dir > 0 else 840, 220), {"dir": dir, "ty": 220.0})
+			"gunship":
+				_ev(T, "gunship", Vector2(360, -100), {"ty": 250.0})
+			"gunship2":
+				_ev(T, "gunship", Vector2(220, -100), {"ty": 240.0})
+				_ev(T + 0.6, "gunship", Vector2(500, -100), {"ty": 300.0})
+			"MINI":
+				_ev(T, "miniboss", Vector2(360, -160))
+				T += 1.0
+		T += gap
+	end_t = T + 2.0
+
+func _spawn(e: Dictionary) -> void:
+	var en = EnemyScript.new()
+	en.setup(self, e.kind, e.pos, e.p.duplicate())
+	lay_enemy.add_child(en)
+	enemies.append(en)
+	spawned += 1
+
+func _miniboss_alive() -> bool:
+	for e in enemies:
+		if e.kind == "miniboss":
+			return true
+	return false
+
+# ================= 主迴圈 =================
+func _physics_process(d: float) -> void:
+	state_t += d
+	if state in ["play", "warning", "boss", "boss_dying"]:
+		play_time += d
+	bg_off -= (90.0 if state != "boss" else 60.0) * d
+	bg.region_rect = Rect2(0, bg_off, 720, 1280)
+
+	match state:
+		"intro":
+			if state_t > 1.4:
+				_set_state("play")
+		"play":
+			if not _miniboss_alive():
+				wave_t += d
+			while ev_i < events.size() and events[ev_i].t <= wave_t:
+				_spawn(events[ev_i])
+				ev_i += 1
+			if ev_i >= events.size() and wave_t > end_t and (enemies.is_empty() or wave_t > end_t + 8.0):
+				_set_state("warning")
+				Game.stop_bgm()
+				Game.sfx("sfx_13_boss_warning", 0)
+				hud.show_warning()
+		"warning":
+			if state_t > 2.6:
+				boss = BossScript.new()
+				boss.setup(self, data.boss)
+				lay_enemy.add_child(boss)
+				hud.show_boss_bar(data.boss_name)
+				hud.set_boss_hp(1.0)
+				Game.play_bgm("bgm_05_boss_battle")
+				_set_state("boss")
+		"boss_dying":
+			if fmod(state_t, 0.18) < d and boss:
+				explode(boss.position + Vector2(randf_range(-150, 150), randf_range(-120, 120)), randf_range(1.2, 2.2))
+				shake = 10.0
+			if state_t > 2.2 and boss:
+				explode(boss.position, 5.0, "sfx_09_explosion_boss")
+				hud.flash_white()
+				shake = 24.0
+				boss.queue_free()
+				boss = null
+				hud.hide_boss_bar()
+			if state_t > 3.6:
+				_finish(true)
+
+	if state != "intro":
+		player.tick(d)
+	if Game.autotest > 0:
+		_autopilot(d)
+
+	_update_bullets(d)
+	_update_enemies(d)
+	_update_pickups(d)
+	if boss and state == "boss":
+		boss.tick(d)
+
+	if shake > 0.0:
+		shake = maxf(0.0, shake - 40.0 * d)
+		world.position = Vector2(randf_range(-shake, shake), randf_range(-shake, shake))
+	else:
+		world.position = Vector2.ZERO
+
+func _set_state(s: String) -> void:
+	state = s
+	state_t = 0.0
+
+func player_dead() -> bool:
+	return not player.alive
+
+# ---------- 子彈 ----------
+func add_pbullet(b) -> void:
+	lay_pb.add_child(b)
+	pbullets.append(b)
+
+func fire_enemy(pos: Vector2, vel: Vector2, big := false) -> void:
+	if ebullets.size() > 420:
+		return
+	var b = BulletScript.new()
+	b.texture = Game.tex("bullet_enemy_big" if big else "bullet_enemy")
+	b.position = pos
+	b.vel = vel
+	b.radius = 14.0 if big else 8.0
+	lay_eb.add_child(b)
+	ebullets.append(b)
+
+func _update_bullets(d: float) -> void:
+	for i in range(pbullets.size() - 1, -1, -1):
+		var b = pbullets[i]
+		b.tick(d)
+		var hit := false
+		if boss and state == "boss" and b.position.distance_to(boss.position) < boss.radius + b.radius:
+			hit = true
+			_spark(b.position)
+			if boss.damage(b.dmg):
+				_boss_killed()
+			else:
+				hud.set_boss_hp(boss.hp / boss.max_hp)
+			Game.sfx("sfx_07_hit_armor", -16, 0.08)
+		if not hit:
+			for e in enemies:
+				if not e.dead and b.position.distance_to(e.position) < e.radius + b.radius:
+					hit = true
+					_spark(b.position)
+					if e.damage(b.dmg):
+						_enemy_killed(e)
+					break
+		if hit or b.dead:
+			b.queue_free()
+			pbullets.remove_at(i)
+	var pp: Vector2 = player.position
+	for i in range(ebullets.size() - 1, -1, -1):
+		var b = ebullets[i]
+		b.tick(d)
+		if player.alive and b.position.distance_to(pp) < b.radius + player.HITBOX:
+			if player.shield_time > 0.0:
+				Game.sfx("sfx_06_shield_deflect", -8, 0.06)
+				b.dead = true
+			elif not player.is_protected():
+				b.dead = true
+				_player_hit()
+		elif player.shield_time > 0.0 and b.position.distance_to(pp) < 80.0:
+			Game.sfx("sfx_06_shield_deflect", -8, 0.06)
+			_spark(b.position)
+			b.dead = true
+		if b.dead:
+			b.queue_free()
+			ebullets.remove_at(i)
+
+# ---------- 敵機 ----------
+func _update_enemies(d: float) -> void:
+	var pp: Vector2 = player.position
+	for i in range(enemies.size() - 1, -1, -1):
+		var e = enemies[i]
+		if not e.dead:
+			e.tick(d)
+			if player.alive and e.position.distance_to(pp) < e.radius * 0.7 + 20.0:
+				if player.shield_time > 0.0 or e.kind == "kamikaze":
+					if e.damage(999 if e.kind != "miniboss" else 20):
+						_enemy_killed(e)
+				if not player.is_protected():
+					_player_hit()
+		if e.dead or e.offscreen():
+			e.queue_free()
+			enemies.remove_at(i)
+
+func _enemy_killed(e) -> void:
+	if e.dead:
+		return
+	e.dead = true
+	kills += 1
+	score += e.score
+	var big: bool = e.kind in ["gunship", "carrier", "miniboss"]
+	explode(e.position, 2.6 if e.kind == "miniboss" else (1.8 if big else 1.1), "sfx_09_explosion_boss" if e.kind == "miniboss" else "sfx_08_explosion_small")
+	if big:
+		shake = 8.0
+	match e.kind:
+		"scout":
+			if rng.randf() < 0.08: drop("pow", e.position)
+			elif rng.randf() < 0.25: drop("coin", e.position)
+		"interceptor":
+			if rng.randf() < 0.15: drop("pow", e.position)
+			if rng.randf() < 0.5: drop("coin", e.position)
+		"kamikaze":
+			if rng.randf() < 0.3: drop("coin", e.position)
+		"gunship":
+			drop("coin", e.position); drop("coin", e.position)
+			if rng.randf() < 0.35: drop("hp" if rng.randf() < 0.5 else "shield", e.position)
+		"carrier":
+			drop("pow", e.position)
+			for k in 3: drop("coin", e.position)
+			if rng.randf() < 0.4: drop("shield", e.position)
+		"miniboss":
+			drop("pow", e.position); drop("hp", e.position)
+			for k in 5: drop("coin", e.position)
+	hud.refresh()
+
+func _boss_killed() -> void:
+	if state != "boss":
+		return
+	score += 20000 + L * 5000
+	_set_state("boss_dying")
+	Game.stop_bgm()
+	for b in ebullets:
+		b.queue_free()
+	ebullets.clear()
+	hud.set_boss_hp(0.0)
+	hud.set_expr("smiling", 10.0)
+	hud.refresh()
+
+func on_boss_rage() -> void:
+	shake = 10.0
+	hud.show_center("WARNING: BOSS ENRAGED", 1.0, 36)
+
+# ---------- 玩家 ----------
+func _player_hit() -> void:
+	if Game.autotest > 0:
+		player.invuln = 1.0
+		return
+	player.hp -= 1
+	hp_lost += 1
+	player.invuln = 1.8
+	player.power = maxi(1, player.power - 1)
+	shake = 14.0
+	hud.flash_red()
+	hud.set_expr("shocked", 1.4)
+	Game.sfx("sfx_16_player_hit", 0)
+	if player.hp <= 0:
+		player.alive = false
+		player.visible = false
+		explode(player.position, 3.0, "sfx_09_explosion_boss")
+		_set_state("dead")
+		Game.stop_bgm()
+		get_tree().create_timer(1.6).timeout.connect(func(): _finish(false))
+	hud.refresh()
+
+func use_bomb() -> void:
+	if player.bombs <= 0 or not player.alive or state in ["clear", "dead", "intro"]:
+		return
+	player.bombs -= 1
+	player.invuln = maxf(player.invuln, 1.2)
+	Game.sfx("sfx_04_mega_bomb", 0)
+	hud.flash_white()
+	shake = 20.0
+	var w := Sprite2D.new()
+	w.texture = Game.tex("vfx_mega_bomb_shockwave")
+	w.position = player.position
+	w.scale = Vector2(0.5, 0.5)
+	lay_fx.add_child(w)
+	var tw := create_tween().set_parallel()
+	tw.tween_property(w, "scale", Vector2(7, 7), 0.6)
+	tw.tween_property(w, "modulate:a", 0.0, 0.6)
+	tw.chain().tween_callback(w.queue_free)
+	for b in ebullets:
+		score += 10
+		b.queue_free()
+	ebullets.clear()
+	for e in enemies:
+		if not e.dead and e.position.y > -40 and e.damage(30.0 + L * 4.0):
+			_enemy_killed(e)
+	if boss and state == "boss":
+		if boss.damage(boss.max_hp * 0.07):
+			_boss_killed()
+		else:
+			hud.set_boss_hp(boss.hp / boss.max_hp)
+	hud.refresh()
+
+func use_shield() -> void:
+	if state in ["clear", "dead"]:
+		return
+	if player.use_shield():
+		hud.refresh()
+
+# ---------- 道具 ----------
+func drop(kind: String, pos: Vector2) -> void:
+	var p = PickupScript.new()
+	p.setup(kind, pos + Vector2(rng.randf_range(-30, 30), rng.randf_range(-20, 20)))
+	lay_pick.add_child(p)
+	pickups.append(p)
+
+func _update_pickups(d: float) -> void:
+	var magnet: bool = state in ["boss_dying", "clear"]
+	for i in range(pickups.size() - 1, -1, -1):
+		var p = pickups[i]
+		p.tick(d, player.position, magnet or p.kind == "coin")
+		if player.alive and p.position.distance_to(player.position) < 56.0:
+			_collect(p.kind)
+			p.dead = true
+		if p.dead:
+			p.queue_free()
+			pickups.remove_at(i)
+
+func _collect(kind: String) -> void:
+	match kind:
+		"pow":
+			if player.power < 5:
+				player.power += 1
+				hud.show_center("POWER UP!" if player.power < 5 else "MAX POWER!", 0.6, 40)
+			else:
+				score += 1000
+			hud.set_expr("smiling", 1.0)
+			Game.sfx("sfx_10_pickup_pow", -2)
+		"shield":
+			player.shields = mini(3, player.shields + 1)
+			Game.sfx("sfx_15_ui_upgrade", -4)
+		"hp":
+			if player.hp < player.max_hp:
+				player.hp += 1
+			else:
+				score += 500
+			Game.sfx("sfx_12_pickup_hp", -4)
+		"coin":
+			coins_run += 10
+			score += 50
+			Game.sfx("sfx_11_pickup_coin", -12, 0.06)
+	hud.refresh()
+
+# ---------- 特效 ----------
+func explode(pos: Vector2, sc := 1.0, sound := "sfx_08_explosion_small") -> void:
+	var a := AnimatedSprite2D.new()
+	a.sprite_frames = Game.explosion_frames
+	a.position = pos
+	a.scale = Vector2(sc, sc)
+	a.rotation = randf() * TAU
+	lay_fx.add_child(a)
+	a.play("boom")
+	a.animation_finished.connect(a.queue_free)
+	var p := CPUParticles2D.new()
+	p.texture = Game.tex("spark")
+	p.position = pos
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.amount = int(10 + sc * 6)
+	p.lifetime = 0.6
+	p.spread = 180.0
+	p.gravity = Vector2.ZERO
+	p.initial_velocity_min = 120.0 * sc
+	p.initial_velocity_max = 380.0 * sc
+	p.scale_amount_min = 0.15
+	p.scale_amount_max = 0.45
+	p.damping_min = 200.0
+	p.damping_max = 400.0
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 0.9, 0.6, 1))
+	g.set_color(1, Color(1, 0.3, 0.0, 0))
+	p.color_ramp = g
+	p.emitting = true
+	lay_fx.add_child(p)
+	get_tree().create_timer(1.0, false).timeout.connect(p.queue_free)
+	Game.sfx(sound, -6 if sc < 2.0 else 0, 0.05)
+
+func _spark(pos: Vector2) -> void:
+	if lay_fx.get_child_count() > 80:
+		return
+	var s := Sprite2D.new()
+	s.texture = Game.tex("spark")
+	s.position = pos
+	s.scale = Vector2(0.5, 0.5)
+	lay_fx.add_child(s)
+	var tw := s.create_tween().set_parallel()
+	tw.tween_property(s, "scale", Vector2(0.9, 0.9), 0.12)
+	tw.tween_property(s, "modulate:a", 0.0, 0.12)
+	tw.chain().tween_callback(s.queue_free)
+
+# ---------- 結算 ----------
+func _finish(win: bool) -> void:
+	if state == "clear" or (state == "dead" and win):
+		return
+	_set_state("clear" if win else "dead")
+	var stars := 3 if hp_lost <= 1 else (2 if hp_lost <= 3 else 1)
+	if win:
+		score += player.hp * 2000
+		Game.play_bgm("bgm_06_victory_jingle", false)
+		Game.unlocked = maxi(Game.unlocked, mini(stage_index + 2, Game.STAGES.size()))
+		Game.stars[str(stage_index)] = maxi(int(Game.stars.get(str(stage_index), 0)), stars)
+	else:
+		Game.play_bgm("bgm_07_gameover_jingle", false)
+	Game.coins += coins_run
+	Game.high_score = maxi(Game.high_score, score)
+	Game.save()
+	hud.refresh()
+	hud.show_result(win, {
+		"score": score, "time": play_time, "stars": stars,
+		"kill_pct": int(100.0 * kills / maxf(1, spawned)), "coins": coins_run,
+	})
+	if Game.autotest > 0:
+		get_tree().create_timer(1.5, true, false, true).timeout.connect(func():
+			await _shot("5_result")
+			get_tree().quit())
+
+# ---------- 觸控 / 鍵盤 ----------
+func _unhandled_input(ev: InputEvent) -> void:
+	if ev is InputEventScreenDrag and player.alive and state != "intro":
+		player.position += ev.relative * 1.3
+		player.clamp_pos()
+	elif ev is InputEventKey and ev.pressed and not ev.echo:
+		match ev.physical_keycode:
+			KEY_X, KEY_J: use_bomb()
+			KEY_C, KEY_K: use_shield()
+			KEY_P, KEY_ESCAPE: hud.set_paused(not get_tree().paused)
+
+# ---------- 自動測試 ----------
+func _autopilot(d: float) -> void:
+	if not player.alive:
+		return
+	var tx := 360.0 + sin(play_time * 0.9) * 220.0
+	if boss:
+		tx = boss.position.x + sin(play_time * 2.0) * 60.0
+	player.position.x = move_toward(player.position.x, tx, 400.0 * d)
+	if state != "intro":
+		player.position.y = move_toward(player.position.y, 1000.0, 300.0 * d)
+	var marks := {"1_waves": state == "play" and wave_t > 6.0,
+		"2_mid": state == "play" and _miniboss_alive() and wave_t > 36.0,
+		"3_warning": state == "warning" and state_t > 1.0,
+		"4_boss": state == "boss" and state_t > 7.0}
+	for k in marks:
+		if marks[k] and not shots_taken.has(k):
+			shots_taken[k] = true
+			_shot(k)
+
+func _shot(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("/tmp/sb_shots")
+	get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/%s_stage%02d.png" % [name, stage_index + 1])
+	print("SHOT ", name, " score=", score, " kills=", kills, "/", spawned, " power=", player.power, " t=", play_time)

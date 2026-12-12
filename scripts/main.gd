@@ -1,0 +1,42 @@
+extends Node
+## 畫面切換：標題 ↔ 關卡
+
+const TitleScript = preload("res://scripts/title.gd")
+const StageScript = preload("res://scripts/stage.gd")
+
+var current: Node = null
+
+func _ready() -> void:
+	# 自動測試模式：godot --path . -- --autotest=1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--autotest="):
+			Game.autotest = int(a.split("=")[1])
+		if a == "--titleshot":
+			goto_title()
+			await get_tree().create_timer(1.5).timeout
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/0_title.png")
+			get_tree().quit()
+			return
+	if Game.autotest > 0:
+		goto_stage(Game.autotest - 1)
+	else:
+		goto_title()
+
+func _swap(n: Node) -> void:
+	get_tree().paused = false
+	if current:
+		current.queue_free()
+	current = n
+	add_child(n)
+
+func goto_title() -> void:
+	var t = TitleScript.new()
+	t.main = self
+	_swap(t)
+
+func goto_stage(i: int) -> void:
+	var s = StageScript.new()
+	s.stage_index = clampi(i, 0, Game.STAGES.size() - 1)
+	s.main = self
+	_swap(s)
