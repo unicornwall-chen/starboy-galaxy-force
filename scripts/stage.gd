@@ -313,6 +313,7 @@ func _start_boss_intro() -> void:
 	_set_state("warning")
 	Game.stop_bgm()
 	Game.sfx("sfx_13_boss_warning", 0)
+	Game.duck(-14.0, 2.5)
 	create_tween().tween_property(bg, "modulate", bg_base * Color(0.4, 0.4, 0.4), 0.6)
 	hud.edge_alarm(true)
 
@@ -399,7 +400,7 @@ func _update_beams(d: float) -> void:
 		bm.tick(d)
 		if player.alive and bm.hits(player.position, player.HITBOX):
 			if player.shield_time > 0.0:
-				Game.sfx("sfx_06_shield_deflect", -10, 0.12)
+				Game.sfx("sfx_06_shield_deflect", -10, 0.12, player.position)
 			elif not player.is_protected():
 				_player_hit()
 		if bm.dead:
@@ -435,7 +436,7 @@ func _update_bullets(d: float) -> void:
 				else:
 					hud.set_boss_hp(boss.hp / boss.max_hp)
 				hud.refresh()
-			Game.sfx("sfx_07_hit_armor", -16, 0.08)
+			Game.sfx("sfx_07_hit_armor", -16, 0.08, b.position)
 		elif boss and state == "boss" and b.position.distance_to(boss.position) < boss.radius + b.radius:
 			hit = true
 			_spark(b.position)
@@ -444,7 +445,7 @@ func _update_bullets(d: float) -> void:
 				_boss_killed()
 			else:
 				hud.set_boss_hp(boss.hp / boss.max_hp)
-			Game.sfx("sfx_07_hit_armor", -16, 0.08)
+			Game.sfx("sfx_07_hit_armor", -16, 0.08, b.position)
 		if not hit:
 			for e in enemies:
 				if not e.dead and b.position.distance_to(e.position) < e.radius + b.radius:
@@ -484,13 +485,13 @@ func _update_bullets(d: float) -> void:
 			b.vel = (pp - b.position).normalized() * b.reaim_speed
 		if player.alive and b.position.distance_to(pp) < b.radius + player.HITBOX:
 			if player.shield_time > 0.0:
-				Game.sfx("sfx_06_shield_deflect", -8, 0.06)
+				Game.sfx("sfx_06_shield_deflect", -8, 0.06, b.position)
 				b.dead = true
 			elif not player.is_protected():
 				b.dead = true
 				_player_hit()
 		elif player.shield_time > 0.0 and b.position.distance_to(pp) < 80.0:
-			Game.sfx("sfx_06_shield_deflect", -8, 0.06)
+			Game.sfx("sfx_06_shield_deflect", -8, 0.06, b.position)
 			_spark(b.position)
 			b.dead = true
 		elif mate and mate.alive and mate.shield_time > 0.0 and b.position.distance_to(mate.position) < 80.0:
@@ -616,7 +617,7 @@ func _player_hit() -> void:
 	shake = 14.0
 	hud.flash_red()
 	hud.set_expr("shocked", 1.4)
-	Game.sfx("sfx_16_player_hit", 0)
+	Game.sfx("sfx_16_player_hit", 0, 0.04, player.position)
 	if player.hp <= 0 and mate:
 		# 連線雙打：倒下等隊友來救；兩人都倒下才算失敗
 		player.set_down()
@@ -637,6 +638,7 @@ func use_ult() -> void:
 	if state in ["clear", "dead", "intro"]:
 		return
 	if player.use_ult():
+		Game.duck(-10.0, 1.6)
 		hud.ult_cutin()
 		hud.refresh()
 		if coop:
@@ -652,7 +654,7 @@ func ult_nova(from: Vector2) -> void:
 	orb.position = from
 	orb.scale = Vector2(1.5, 1.5)
 	lay_fx.add_child(orb)
-	Game.sfx("sfx_03_missile_launch", -2)
+	Game.sfx("sfx_03_missile_launch", -2, 0.04, from)
 	var tw := create_tween()
 	tw.tween_property(orb, "position", center, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.parallel().tween_property(orb, "scale", Vector2(3.5, 3.5), 0.45)
@@ -801,7 +803,7 @@ func _collect(kind: String) -> void:
 			else:
 				score += 1000
 			hud.set_expr("smiling", 1.0)
-			Game.sfx("sfx_10_pickup_pow", -2)
+			Game.sfx("sfx_10_pickup_pow", -2, 0.04, player.position)
 		"shield":
 			player.shields = mini(3, player.shields + 1)
 			Game.sfx("sfx_15_ui_upgrade", -4)
@@ -810,11 +812,11 @@ func _collect(kind: String) -> void:
 				player.hp += 1
 			else:
 				score += 500
-			Game.sfx("sfx_12_pickup_hp", -4)
+			Game.sfx("sfx_12_pickup_hp", -4, 0.04, player.position)
 		"coin":
 			coins_run += 10
 			score += 50
-			Game.sfx("sfx_11_pickup_coin", -12, 0.06)
+			Game.sfx("sfx_11_pickup_coin", -12, 0.06, player.position)
 	hud.refresh()
 
 # ---------- 特效 ----------
@@ -849,7 +851,7 @@ func explode(pos: Vector2, sc := 1.0, sound := "sfx_08_explosion_small") -> void
 	p.emitting = true
 	lay_fx.add_child(p)
 	get_tree().create_timer(1.0, false).timeout.connect(p.queue_free)
-	Game.sfx(sound, -6 if sc < 2.0 else 0, 0.05)
+	Game.sfx(sound, -6 if sc < 2.0 else 0, 0.05, pos)
 
 func _spark(pos: Vector2) -> void:
 	if lay_fx.get_child_count() > 80:

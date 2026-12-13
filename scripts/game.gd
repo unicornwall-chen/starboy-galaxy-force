@@ -112,13 +112,24 @@ var explosion_frames: SpriteFrames
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_setup_buses()
 	_bgm = AudioStreamPlayer.new()
 	_bgm.volume_db = -8.0
+	_bgm.bus = "Music"
 	add_child(_bgm)
-	for i in 14:
+	for i in 6:
 		var p := AudioStreamPlayer.new()
+		p.bus = "SFX"
 		add_child(p)
 		_sfx.append(p)
+	# 立體聲定位：依音效在畫面上的左右位置分配左右聲道
+	for i in 18:
+		var q := AudioStreamPlayer2D.new()
+		q.attenuation = 0.0          # 不因距離變小聲，只做左右定位
+		q.max_distance = 6000.0
+		q.panning_strength = 1.6
+		add_child(q)
+		_sfx2d.append(q)
 	explosion_frames = SpriteFrames.new()
 	explosion_frames.add_animation("boom")
 	explosion_frames.set_animation_loop("boom", false)
@@ -217,18 +228,97 @@ func set_sfx_on(v: bool) -> void:
 	sfx_on = v
 	save()
 
-func sfx(name: String, vol_db := 0.0, min_gap := 0.04) -> void:
+# ---------- 立體音效 ----------
+# 匯流排：Music（加寬立體聲、可被壓低）／SFX（小空間殘響）／Boom（重低音＋大空間殘響）→ Master（限幅避免爆音）
+const BOOM_SFX := ["sfx_09_explosion_boss", "sfx_04_mega_bomb", "sfx_13_boss_warning", "sfx_16_player_hit"]
+const UI_SFX := ["sfx_14_ui_click", "sfx_15_ui_upgrade"]
+var _sfx2d: Array = []
+var _sfx2d_i := 0
+var _duck_tw: Tween
+var _stream_cache := {}
+
+func _add_bus(name: String, effects: Array) -> void:
+	AudioServer.add_bus()
+	var i := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(i, name)
+	AudioServer.set_bus_send(i, "Master")
+	for e in effects:
+		AudioServer.add_bus_effect(i, e)
+
+func _setup_buses() -> void:
+	if AudioServer.get_bus_index("SFX") >= 0:
+		return
+	var wide := AudioEffectStereoEnhance.new()
+	wide.pan_pullout = 1.35
+	_add_bus("Music", [wide])
+	var room := AudioEffectReverb.new()
+	room.room_size = 0.35
+	room.damping = 0.6
+	room.wet = 0.12
+	room.dry = 1.0
+	room.spread = 1.0
+	_add_bus("SFX", [room])
+	var eq := AudioEffectEQ6.new()
+	eq.set_band_gain_db(0, 5.0)    # 32 Hz
+	eq.set_band_gain_db(1, 4.0)    # 100 Hz
+	var hall := AudioEffectReverb.new()
+	hall.room_size = 0.85
+	hall.damping = 0.35
+	hall.wet = 0.28
+	hall.dry = 1.0
+	hall.spread = 1.0
+	hall.predelay_msec = 40.0
+	_add_bus("Boom", [eq, hall])
+	var lim := AudioEffectLimiter.new()
+	lim.ceiling_db = -0.5
+	lim.threshold_db = -2.0
+	AudioServer.add_bus_effect(0, lim)
+
+func _stream(name: String) -> AudioStream:
+	if not _stream_cache.has(name):
+		_stream_cache[name] = load("res://assets/audio/%s.ogg" % name)
+	return _stream_cache[name]
+
+## pos：音效在畫面上的位置（給了就會依左右分配聲道）
+func sfx(name: String, vol_db := 0.0, min_gap := 0.04, pos = null) -> void:
 	if not sfx_on:
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - float(_last_play.get(name, -1.0)) < min_gap:
 		return
 	_last_play[name] = now
+	var bus := "Boom" if name in BOOM_SFX else "SFX"
+	# 同一個音效每次音高微調，連發時不會像重播錄音（介面音效不變）
+	var pitch := 1.0 if name in UI_SFX else randf_range(0.93, 1.07)
+	if pos is Vector2:
+		var q: AudioStreamPlayer2D = _sfx2d[_sfx2d_i]
+		_sfx2d_i = (_sfx2d_i + 1) % _sfx2d.size()
+		q.stream = _stream(name)
+		q.bus = bus
+		q.volume_db = vol_db
+		q.pitch_scale = pitch
+		q.global_position = Vector2(clampf(pos.x, 0.0, 720.0), H * 0.5)
+		q.play()
+		return
 	var p: AudioStreamPlayer = _sfx[_sfx_i]
 	_sfx_i = (_sfx_i + 1) % _sfx.size()
-	p.stream = load("res://assets/audio/%s.ogg" % name)
+	p.stream = _stream(name)
+	p.bus = bus
 	p.volume_db = vol_db
+	p.pitch_scale = pitch
 	p.play()
+
+## 暫時壓低背景音樂（放絕招、魔王警告時讓重點音效凸顯）
+func duck(db := -10.0, hold := 1.2) -> void:
+	var i := AudioServer.get_bus_index("Music")
+	if i < 0:
+		return
+	if _duck_tw:
+		_duck_tw.kill()
+	_duck_tw = create_tween()
+	_duck_tw.tween_method(func(v): AudioServer.set_bus_volume_db(i, v), AudioServer.get_bus_volume_db(i), db, 0.12)
+	_duck_tw.tween_interval(hold)
+	_duck_tw.tween_method(func(v): AudioServer.set_bus_volume_db(i, v), db, 0.0, 0.8)
 
 # ---------- 存檔 ----------
 func load_save() -> void:

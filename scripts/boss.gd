@@ -33,6 +33,10 @@ const PAD := 0.08
 # 有拆件圖的魔王：用骨架動畫（零件分開、各自會動）
 const RIGS := {
 	"boss_01_iron_vulture": preload("res://scripts/rigs/boss01_rig.gd"),
+	"boss_02_asteroid_crusher": preload("res://scripts/rigs/boss02_rig.gd"),
+	"boss_03_void_leviathan": preload("res://scripts/rigs/boss03_rig.gd"),
+	"boss_04_frost_valkyrie": preload("res://scripts/rigs/boss04_rig.gd"),
+	"boss_05_inferno_phoenix": preload("res://scripts/rigs/boss05_rig.gd"),
 }
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
 # 各魔王招式輪替表（依設計總表的 Signature Attack；前兩招是專屬武裝）
@@ -168,7 +172,7 @@ func _make_emitter(c0: Color, c1: Color, s0: float, s1: float) -> CPUParticles2D
 # ================= 骨架動畫 =================
 func _build_rig(R) -> void:
 	rig_dir = R.DIR
-	# 噴焰在最底層，接著主砲、機翼、機身、核心
+	# 噴焰在最底層（只有鋼鐵禿鷹有），接著照 ORDER 由下往上疊零件
 	for fp in R.FLAMES:
 		var f := Sprite2D.new()
 		f.texture = load(rig_dir + "flame.png")
@@ -179,11 +183,15 @@ func _build_rig(R) -> void:
 		f.material = material
 		add_child(f)
 		rig_flames.append(f)
-	for n in ["cannon_l", "cannon_r", "wing_l", "wing_r", "body", "core"]:
+	var k := 0
+	for n in R.ORDER:
 		var d: Dictionary = R.PARTS[n]
 		var pv := Node2D.new()
 		pv.position = d.pivot
 		pv.set_meta("base", d.pivot)
+		pv.set_meta("role", d.get("role", "body"))
+		pv.set_meta("side", d.get("side", 0))
+		pv.set_meta("ph", k * 1.7)   # 每隻腳的步伐錯開
 		add_child(pv)
 		var sp := Sprite2D.new()
 		sp.texture = load(rig_dir + n + ".png")
@@ -193,42 +201,65 @@ func _build_rig(R) -> void:
 		pv.add_child(sp)
 		rig[n] = pv
 		rig_spr[n] = sp
-	wing_open = 0.0
+		k += 1
 
 func _anim_rig(d: float) -> void:
 	if rig.is_empty() or breaking:
 		return
-	# 登場時機翼由收折展開；之後上下拍動，狂暴時拍得更快更大
+	# 登場時翅膀／鰭由收折展開；之後依零件角色各自動作，狂暴時更快更大
 	wing_open = move_toward(wing_open, 1.0, d * 0.7)
 	var fold := (1.0 - wing_open) * 0.55
 	var sp := 2.4 if not rage else 4.2
 	var amp := 0.06 if not rage else 0.1
 	var flap := sin(t * sp) * amp
-	rig.wing_l.rotation = fold + flap
-	rig.wing_r.rotation = -fold - flap
-	# 主砲轉向瞄準玩家（貼圖朝下 = 角度 PI/2），左右各限制 35 度
-	for n in ["cannon_l", "cannon_r"]:
-		var c: Node2D = rig[n]
-		var want := 0.0
-		if stage.player.alive or stage.mate:
-			want = (stage.target_pos(c.global_position) - c.global_position).angle() - PI / 2 - rotation
-		want = clampf(wrapf(want, -PI, PI), -0.6, 0.6)
-		c.rotation = lerp_angle(c.rotation, want, 5.0 * d)
-		c.position = c.get_meta("base") + Vector2(0, -16.0 * recoil).rotated(c.rotation)
+	var core_node: Node2D = null
+	for n in rig:
+		var pv: Node2D = rig[n]
+		var side: int = pv.get_meta("side")
+		var ph: float = pv.get_meta("ph")
+		match String(pv.get_meta("role")):
+			"wing":
+				pv.rotation = -side * (fold + flap)
+			"fin":
+				pv.rotation = -side * (fold * 0.6 + sin(t * sp * 1.3 + ph) * amp * 0.8)
+			"cannon", "head":
+				# 砲塔、頭部轉向瞄準最近的玩家（貼圖朝下 = 角度 PI/2）
+				var lim := 0.6 if String(pv.get_meta("role")) == "cannon" else 0.3
+				var want := 0.0
+				if stage.player.alive or stage.mate:
+					want = (stage.target_pos(pv.global_position) - pv.global_position).angle() - PI / 2 - rotation
+				want = clampf(wrapf(want, -PI, PI), -lim, lim)
+				pv.rotation = lerp_angle(pv.rotation, want, (5.0 if lim > 0.4 else 2.5) * d)
+				pv.position = pv.get_meta("base") + Vector2(0, -16.0 * recoil).rotated(pv.rotation)
+			"claw":
+				# 大鉗子：緩慢擺動，開火時往外張
+				pv.rotation = -side * (fold * 0.5 + sin(t * 1.4 + ph) * 0.07 + recoil * 0.2)
+			"leg":
+				# 小腳：快速划動像在爬
+				pv.rotation = -side * sin(t * (7.0 if not rage else 10.0) + ph) * 0.11
+			"tail":
+				# 尾巴：左右甩，移動時往反方向拖
+				pv.rotation = sin(t * 1.8) * 0.1 - tilt * 0.18
+			"core":
+				core_node = pv
 	# 核心脈動、噴焰跳動
-	var pulse := 1.0 + 0.06 * sin(t * 5.0) + 0.12 * recoil
-	rig.core.scale = Vector2(pulse, pulse)
+	if core_node:
+		var pulse := 1.0 + 0.06 * sin(t * 5.0) + 0.12 * recoil
+		core_node.scale = Vector2(pulse, pulse)
 	# 噴焰跳動，並隨左右移動往反方向甩（像拖著尾焰）
 	for f in rig_flames:
 		f.scale = Vector2(randf_range(0.85, 1.1), randf_range(0.75, 1.3) * (1.0 + 0.25 * absf(tilt)))
 		f.rotation = lerpf(f.rotation, -tilt * 0.7, 8.0 * d)
-	# 血量剩一半：換上受損版零件
+	# 血量剩一半：換上受損版零件，幾個大零件爆一下
 	if not rig_dmg and hp < max_hp * 0.5:
 		rig_dmg = true
 		for n in rig_spr:
 			rig_spr[n].texture = load(rig_dir + n + "_dmg.png")
-		for n in ["wing_l", "wing_r", "core"]:
-			stage.explode(rig[n].global_position, 1.6, "sfx_09_explosion_boss")
+		var boom := 0
+		for n in rig:
+			if String(rig[n].get_meta("role")) in ["wing", "claw", "fin", "core", "tail"] and boom < 3:
+				stage.explode(rig[n].global_position, 1.6, "sfx_09_explosion_boss")
+				boom += 1
 
 # 被擊敗：零件四散飛開
 func break_apart() -> void:

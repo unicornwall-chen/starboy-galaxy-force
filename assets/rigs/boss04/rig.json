@@ -1,0 +1,117 @@
+{
+ "parts": {
+  "back": {
+   "pivot": [
+    0.0,
+    0.0
+   ],
+   "offset": [
+    -228.0,
+    -253.9
+   ]
+  },
+  "cannon_l": {
+   "pivot": [
+    -21.0,
+    106.5
+   ],
+   "offset": [
+    -193.1,
+    -87.8
+   ]
+  },
+  "body": {
+   "pivot": [
+    0.0,
+    0.0
+   ],
+   "offset": [
+    -127.0,
+    -252.8
+   ]
+  },
+  "wing_l": {
+   "pivot": [
+    -44.5,
+    4.5
+   ],
+   "offset": [
+    -216.6,
+    -173.1
+   ]
+  },
+  "cannon_r": {
+   "pivot": [
+    21.2,
+    106.3
+   ],
+   "offset": [
+    -14.9,
+    -87.1
+   ]
+  },
+  "wing_r": {
+   "pivot": [
+    44.1,
+    4.6
+   ],
+   "offset": [
+    -16.3,
+    -173.5
+   ]
+  },
+  "core": {
+   "pivot": [
+    0.0,
+    1.2
+   ],
+   "offset": [
+    -55.2,
+    -50.5
+   ]
+  }
+ },
+ "order": [
+  "back",
+  "cannon_l",
+  "body",
+  "wing_l",
+  "cannon_r",
+  "wing_r",
+  "core"
+ ],
+ "roles": {
+  "back": [
+   "body",
+   0
+  ],
+  "cannon_l": [
+   "cannon",
+   -1
+  ],
+  "body": [
+   "body",
+   0
+  ],
+  "wing_l": [
+   "wing",
+   -1
+  ],
+  "cannon_r": [
+   "cannon",
+   1
+  ],
+  "wing_r": [
+   "wing",
+   1
+  ],
+  "core": [
+   "core",
+   0
+  ]
+ },
+ "content": [
+  520,
+  508
+ ]
+}

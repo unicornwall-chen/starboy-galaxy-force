@@ -225,7 +225,7 @@ func tick(d: float) -> void:
 			regen_t = 0.0
 			if hp < max_hp:
 				hp += 1
-				Game.sfx("sfx_12_pickup_hp", -4)
+				Game.sfx("sfx_12_pickup_hp", -4, 0.04, position)
 				stage.hud.refresh()
 	_ship_specials(d)
 
@@ -268,7 +268,7 @@ func _fire() -> void:
 				[[0, 0], [-10, -6], [10, 6], [-18, -12], [18, 12], [-24, -18], [24, 18]]][power - 1]
 			for p in pat:
 				_shot("bullet_player", Vector2(p[0], -48), p[1], 1150.0, 1.2 if power == 1 else 1.0, 1.15 if power == 1 else 1.0)
-			Game.sfx("sfx_01_laser_plasma", -20.0, 0.1)
+			Game.sfx("sfx_01_laser_plasma", -20.0, 0.1, position)
 		"sf02":
 			fire_cd = 0.07
 			var xs: Array = [[-8, 8], [-14, 0, 14], [-20, -7, 7, 20], [-20, -7, 7, 20], [-26, -15, -5, 5, 15, 26]][power - 1]
@@ -279,7 +279,7 @@ func _fire() -> void:
 				for s in [-1, 1]:
 					var b2 = _shot("bullet_laser", Vector2(s * 30, -40), s * 5, 1700.0, 0.5, 1.0, 10.0)
 					b2.pierce = true
-			Game.sfx("sfx_02_laser_lightning", -22.0, 0.12)
+			Game.sfx("sfx_02_laser_lightning", -22.0, 0.12, position)
 		"sf03":
 			fire_cd = 0.16
 			var n: int = [3, 5, 5, 7, 9][power - 1]
@@ -287,13 +287,13 @@ func _fire() -> void:
 			for k in n:
 				var ang: float = -spread + 2.0 * spread * k / maxf(1, n - 1)
 				_shot("bullet_green", Vector2(0, -44), ang, 950.0, 1.3, 0.9, 14.0)
-			Game.sfx("sfx_01_laser_plasma", -20.0, 0.14)
+			Game.sfx("sfx_01_laser_plasma", -20.0, 0.14, position)
 		"sf04":
 			fire_cd = 0.10
 			var xs4: Array = [[-6, 6], [-12, 0, 12], [-12, 0, 12], [-18, -6, 6, 18], [-22, -11, 0, 11, 22]][power - 1]
 			for x in xs4:
 				_shot("bullet_prism", Vector2(x, -50), x * 0.15, 1300.0, 1.0, 1.0, 11.0)
-			Game.sfx("sfx_02_laser_lightning", -22.0, 0.12)
+			Game.sfx("sfx_02_laser_lightning", -22.0, 0.12, position)
 		"sf05":
 			# 連鎖閃電彈
 			fire_cd = 0.13
@@ -303,7 +303,7 @@ func _fire() -> void:
 				var b = _shot("bullet_laser", Vector2(x, -52), x * 0.25, 1500.0, 1.0, 1.0, 11.0)
 				b.modulate = Color(1.0, 0.95, 0.4)
 				b.chain = hops
-			Game.sfx("sfx_02_laser_lightning", -21.0, 0.12)
+			Game.sfx("sfx_02_laser_lightning", -21.0, 0.12, position)
 		"sf06":
 			# 高速毒針
 			fire_cd = 0.06
@@ -313,7 +313,7 @@ func _fire() -> void:
 				b.scale = Vector2(0.55, 0.9)
 				b.modulate = Color(0.45, 1.0, 0.35)
 				b.poison = 1.2
-			Game.sfx("sfx_01_laser_plasma", -24.0, 0.1)
+			Game.sfx("sfx_01_laser_plasma", -24.0, 0.1, position)
 		"sf07":
 			# 波動光束：兩道相位相反的蛇行光束
 			fire_cd = 0.14
@@ -324,7 +324,7 @@ func _fire() -> void:
 					b.modulate = Color(0.55, 1.0, 0.9) if ph < 0 else Color(0.85, 0.6, 1.0)
 					b.wave_amp = 9.0 * ph + (4.0 * ph if power >= 2 else 0.0)
 					b.wave_freq = 11.0
-			Game.sfx("sfx_02_laser_lightning", -22.0, 0.14)
+			Game.sfx("sfx_02_laser_lightning", -22.0, 0.14, position)
 		"sf08":
 			# 重力彈：慢速大顆，沿路吸掉敵彈
 			fire_cd = 0.22
@@ -334,7 +334,7 @@ func _fire() -> void:
 				b.modulate = Color(0.75, 0.4, 1.0)
 				b.spin = 9.0
 				b.gravity = 40.0 + power * 6.0
-			Game.sfx("sfx_01_laser_plasma", -18.0, 0.18)
+			Game.sfx("sfx_01_laser_plasma", -18.0, 0.18, position)
 
 func _wing_fire() -> void:
 	if ship_id in ["sf05", "sf06"]:
@@ -383,7 +383,7 @@ func _extra_weapons(d: float) -> void:
 				missile_cd = 0.55
 				_missile(Vector2(-26, -10), -30, 1.5)
 				_missile(Vector2(26, -10), 30, 1.5)
-				Game.sfx("sfx_03_missile_launch", -20, 0.3)
+				Game.sfx("sfx_03_missile_launch", -20, 0.3, position)
 		"sf03":
 			if missile_cd <= 0.0:
 				missile_cd = 0.8 - power * 0.06
@@ -391,7 +391,7 @@ func _extra_weapons(d: float) -> void:
 				for k in pairs:
 					_missile(Vector2(-34, 0), -40 - k * 12, 1.6)
 					_missile(Vector2(34, 0), 40 + k * 12, 1.6)
-				Game.sfx("sfx_03_missile_launch", -18, 0.3)
+				Game.sfx("sfx_03_missile_launch", -18, 0.3, position)
 		"sf04":
 			if power >= 3 and shard_cd <= 0.0:
 				shard_cd = 0.35
@@ -415,7 +415,7 @@ func use_ult() -> bool:
 			ult_t = 4.0
 			invuln = maxf(invuln, 4.2)
 			_start_overdrive()
-			Game.sfx("sfx_04_mega_bomb", -2)
+			Game.sfx("sfx_04_mega_bomb", -2, 0.04, position)
 		"sf03":
 			ult_active = "barrage"
 			ult_t = 4.0
@@ -423,35 +423,35 @@ func use_ult() -> bool:
 			hex_spr.visible = true
 			_barrage_left = 24
 			_barrage_cd = 0.0
-			Game.sfx("sfx_05_shield_activate", -2)
+			Game.sfx("sfx_05_shield_activate", -2, 0.04, position)
 		"sf04":
 			ult_active = "constellation"
 			ult_t = 5.0
 			_start_constellation()
-			Game.sfx("sfx_15_ui_upgrade", -2)
+			Game.sfx("sfx_15_ui_upgrade", -2, 0.04, position)
 		"sf05":
 			ult_active = "storm"
 			ult_t = 4.0
 			_storm_cd = 0.0
 			invuln = maxf(invuln, 1.0)
 			stage.hud.flash_white()
-			Game.sfx("sfx_02_laser_lightning", 0)
+			Game.sfx("sfx_02_laser_lightning", 0, 0.04, position)
 		"sf06":
 			ult_active = "shadow"
 			ult_t = 3.0
 			invuln = maxf(invuln, 3.3)
 			ship.modulate = Color(0.4, 1.0, 0.5, 0.3)
-			Game.sfx("sfx_05_shield_activate", -2)
+			Game.sfx("sfx_05_shield_activate", -2, 0.04, position)
 		"sf07":
 			ult_active = "wall"
 			ult_t = 5.0
 			_start_wall()
-			Game.sfx("sfx_05_shield_activate", 0)
+			Game.sfx("sfx_05_shield_activate", 0, 0.04, position)
 		"sf08":
 			ult_active = "hole"
 			ult_t = 4.0
 			_start_hole()
-			Game.sfx("sfx_04_mega_bomb", -4)
+			Game.sfx("sfx_04_mega_bomb", -4, 0.04, position)
 	return true
 
 func _tick_ult(d: float) -> void:
@@ -475,7 +475,7 @@ func _tick_ult(d: float) -> void:
 				var s := 1 if _barrage_left % 2 == 0 else -1
 				_missile(Vector2(s * 34, 0), s * randf_range(20, 80), 4.0 + stage.L)
 				_barrage_left -= 1
-				Game.sfx("sfx_03_missile_launch", -14, 0.08)
+				Game.sfx("sfx_03_missile_launch", -14, 0.08, position)
 		"constellation":
 			var n := funnels.size()
 			var pts := PackedVector2Array()
@@ -586,7 +586,7 @@ func _end_ult() -> void:
 		stage.shake = 18.0
 		stage.clear_enemy_bullets(10)
 		stage.damage_all(40.0 + stage.L * 4.0, 0.08)
-		Game.sfx("sfx_04_mega_bomb", 0)
+		Game.sfx("sfx_04_mega_bomb", 0, 0.04, position)
 	if wall:
 		wall.queue_free()
 		wall = null
@@ -609,7 +609,7 @@ func use_shield() -> bool:
 	shields -= 1
 	shield_time = 5.0
 	hex_spr.visible = false
-	Game.sfx("sfx_05_shield_activate", -4)
+	Game.sfx("sfx_05_shield_activate", -4, 0.04, position)
 	return true
 
 # ================= SF-05～08 專屬：僚機與護盾 =================
@@ -655,7 +655,7 @@ func _ship_specials(d: float) -> void:
 					for w in wings:
 						if bp.distance_to(position + w.position) < 34.0:
 							stage.remove_ebullet(i)
-							Game.sfx("sfx_06_shield_deflect", -12, 0.08)
+							Game.sfx("sfx_06_shield_deflect", -12, 0.08, position)
 							break
 			nose_spr.modulate.a = move_toward(nose_spr.modulate.a, 0.45, 2.0 * d)
 		"sf08":
@@ -673,13 +673,13 @@ func _ship_specials(d: float) -> void:
 func _absorb() -> void:
 	absorbed += 1
 	nose_spr.modulate.a = 1.0
-	Game.sfx("sfx_06_shield_deflect", -10, 0.06)
+	Game.sfx("sfx_06_shield_deflect", -10, 0.06, position)
 	if ults < max_ults and not remote:
 		ult_charge += 1.0 / 20.0
 		if ult_charge >= 1.0:
 			ult_charge = 0.0
 			ults += 1
-			Game.sfx("sfx_15_ui_upgrade", -4)
+			Game.sfx("sfx_15_ui_upgrade", -4, 0.04, position)
 			stage.hud.refresh()
 
 # ---------- SF-05 THUNDERSTORM ----------
@@ -705,7 +705,7 @@ func _storm_strike() -> void:
 	stage.lightning(Vector2(at.x + randf_range(-80, 80), -20), at, Color(1.0, 0.9, 0.4), 9.0)
 	stage._gravity_eat(at, 70.0)  # 落雷順便劈掉附近敵彈
 	stage.shake = maxf(stage.shake, 5.0)
-	Game.sfx("sfx_02_laser_lightning", -10, 0.07)
+	Game.sfx("sfx_02_laser_lightning", -10, 0.07, at)
 
 # ---------- SF-07 AURORA WALL ----------
 func _start_wall() -> void:
@@ -739,7 +739,7 @@ func _wall_reflect() -> void:
 			r.dmg = 2.0
 			r.stage = stage
 			stage.add_pbullet(r)
-			Game.sfx("sfx_06_shield_deflect", -10, 0.05)
+			Game.sfx("sfx_06_shield_deflect", -10, 0.05, position)
 
 # ---------- SF-08 SINGULARITY ----------
 func _hole_center() -> Vector2:
@@ -842,7 +842,7 @@ func revive() -> void:
 	pod.visible = false
 	if pod.has_meta("tw"):
 		pod.get_meta("tw").kill()
-	Game.sfx("sfx_15_ui_upgrade", 0)
+	Game.sfx("sfx_15_ui_upgrade", 0, 0.04, position)
 
 # 救援進度（0～1）：綠色圓弧
 func set_revive_progress(f: float) -> void:
