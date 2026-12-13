@@ -16,9 +16,29 @@ var stage = null
 var _retarget := 0.0
 var _target = null
 var life := 6.0
+# ---- 敵彈特殊行為（魔王專屬武裝用） ----
+var age := 0.0
+var split_t := 0.0        # 幾秒後分裂（0 = 不分裂）
+var split_n := 0
+var split_tex := ""
+var split_speed := 200.0
+var reaim_t := 0.0        # 幾秒後重新瞄準玩家（0 = 不會）
+var reaim_speed := 300.0
+var wave_amp := 0.0       # 蛇行幅度（像素）
+var wave_freq := 6.0
+var spin := 0.0           # 自轉速度
+var face_vel := false     # 圖片轉向飛行方向
 
 func tick(d: float) -> void:
 	life -= d
+	age += d
+	if wave_amp != 0.0 and vel != Vector2.ZERO:
+		var perp := vel.normalized().orthogonal()
+		position += perp * cos(age * wave_freq) * wave_amp * wave_freq * d
+	if spin != 0.0:
+		rotation += spin * d
+	elif face_vel and vel != Vector2.ZERO:
+		rotation = vel.angle() - PI / 2
 	if homing and stage:
 		_retarget -= d
 		if _retarget <= 0.0 or not is_instance_valid(_target) or (_target != null and _target.dead):

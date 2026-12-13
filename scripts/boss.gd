@@ -31,6 +31,24 @@ const ANIM := {
 }
 const PAD := 0.08
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
+# 各魔王招式輪替表（依設計總表的 Signature Attack；前兩招是專屬武裝）
+const MOVES := {
+	"boss_01_iron_vulture": ["fireball_fan", "fireball_burst", "fan", "ring"],
+	"boss_02_asteroid_crusher": ["pincer_laser", "rock_split", "fan", "rain"],
+	"boss_03_void_leviathan": ["void_rings", "plasma_spiral", "fan", "ring"],
+	"boss_04_frost_valkyrie": ["frost_beams", "ice_burst", "fan", "rain"],
+	"boss_05_inferno_phoenix": ["flame_wings", "flame_rain", "fireball_fan", "spiral"],
+	"boss_06_gemini_dreadnought": ["crossfire", "twin_lasers", "fan", "ring"],
+	"boss_07_tempest_carrier": ["lightning_wave", "storm_bolts", "drones", "ring"],
+	"boss_08_phantom_eye": ["gravity", "eye_volley", "spiral", "ring"],
+	"boss_09_judgment_bastion": ["judgment_beam", "turret_volley", "rain", "fan"],
+	"boss_10_emperor_omega": ["star_spiral", "blade_slash", "star_burst", "fan"],
+}
+# 可破壞部位（相對魔王中心的位置，以魔王顯示寬度的比例表示）
+const PARTS := {
+	"boss_08_phantom_eye": [[-0.78, -0.35], [0.78, -0.35], [-0.92, 0.2], [0.92, 0.2], [-0.55, 0.72], [0.55, 0.72]],
+	"boss_09_judgment_bastion": [[-0.62, 0.1], [0.62, 0.1], [-0.4, 0.62], [0.4, 0.62]],
+}
 
 var stage
 var hp := 1000.0
@@ -54,10 +72,17 @@ var tilt := 0.0
 var last_x := 360.0
 var smoke: CPUParticles2D
 var fire_fx: CPUParticles2D
+var moves: Array = []
+var parts: Array = []      # [{off, r, hp, alive, spr}]
+var sweep_a := 0.0
+var seq := 0
+var tex_name := ""
 
 func setup(st, texname: String) -> void:
 	stage = st
+	tex_name = texname
 	texture = Game.tex(texname)
+	moves = MOVES.get(texname, PATTERNS)
 	var target_w := 400.0
 	var sc := minf(target_w / texture.get_width(), 420.0 / texture.get_height())
 	base_scale = sc * (1.0 + 2.0 * PAD)  # 留白後放大，畫面上的大小不變
@@ -83,6 +108,13 @@ func setup(st, texname: String) -> void:
 	radius = minf(texture.get_width(), texture.get_height()) * sc * 0.36
 	max_hp = 1000.0 + stage.L * 320.0
 	hp = max_hp
+	for pt in PARTS.get(texname, []):
+		var spr := Sprite2D.new()
+		spr.texture = Game.tex("spark")
+		spr.modulate = Color(1, 0.3, 0.5, 0.9) if texname.contains("phantom") else Color(1, 0.55, 0.1, 0.9)
+		spr.scale = Vector2(0.9, 0.9)
+		stage.lay_fx.add_child(spr)
+		parts.append({"off": Vector2(pt[0] * half_w, pt[1] * half_w), "r": 34.0, "hp": max_hp * 0.06, "alive": true, "spr": spr})
 	position = Vector2(360, -260)
 
 # 受損時冒煙／噴火花的發射器（座標用世界座標，移動時會拖出煙軌）
@@ -146,6 +178,7 @@ func tick(d: float) -> void:
 	smoke.emitting = r < 0.6
 	fire_fx.emitting = r < 0.3
 	smoke.amount = 30 if r > 0.3 else 50
+	_update_parts()
 	if entering:
 		position.y = lerpf(position.y, 260.0, 1.1 * d)
 		if position.y > 250.0:
@@ -161,46 +194,282 @@ func tick(d: float) -> void:
 		stage.on_boss_rage()
 	pat_t += d
 	shot_t -= d
-	var kind: String = PATTERNS[pat]
+	_do_move(moves[pat], d)
+	if pat_t > 4.2:
+		pat = (pat + 1) % moves.size()
+		seq = 0
+		pat_t = 0.0
+		shot_t = 0.6
+		charge_t = 0.6  # 換招前蓄力發光，提示玩家
+
+func _exit_tree() -> void:
+	for pt in parts:
+		if is_instance_valid(pt.spr):
+			pt.spr.queue_free()
+
+func _update_parts() -> void:
+	for pt in parts:
+		if pt.alive:
+			pt.spr.position = position + pt.off
+			pt.spr.scale = Vector2.ONE * (0.8 + 0.15 * sin(t * 8.0))
+
+func alive_parts() -> Array:
+	return parts.filter(func(p): return p.alive)
+
+func hit_part(pos: Vector2, r: float):
+	if entering:
+		return null
+	for pt in parts:
+		if pt.alive and pos.distance_to(position + pt.off) < pt.r + r:
+			return pt
+	return null
+
+# 打部位：回傳 true 代表這個部位被打爆
+func damage_part(pt: Dictionary, v: float) -> bool:
+	pt.hp -= v
+	if flash <= 0.0:
+		flash = 0.18
+	if pt.hp <= 0.0 and pt.alive:
+		pt.alive = false
+		pt.spr.queue_free()
+		hp -= max_hp * 0.03
+		return true
+	return false
+
+func aim_at(from: Vector2) -> Vector2:
+	return (stage.player.position - from).normalized()
+
+# ================= 專屬武裝 =================
+func _do_move(kind: String, d: float) -> void:
+	var sp := bs()
+	var rg := rage
 	match kind:
-		"fan":
+		# ---- 01 鋼鐵禿鷹：扇形火球 ----
+		"fireball_fan":
 			if shot_t <= 0.0:
-				shot_t = 0.6 if rage else 0.9
+				shot_t = 0.65 if rg else 0.9
 				_kick(1.0)
-				var a: Vector2 = (stage.player.position - position).normalized()
-				var n: int = 5 + stage.L / 2 + (2 if rage else 0)
+				var a := aim_at(position)
+				var n: int = 5 + stage.L / 3 + (2 if rg else 0)
 				for k in n:
-					var ang: float = (k - (n - 1) / 2.0) * 0.14
-					stage.fire_enemy(position + Vector2(0, radius * 0.6), a.rotated(ang) * bs())
-		"ring":
+					stage.fire_enemy(position + Vector2(0, radius * 0.5), a.rotated((k - (n - 1) / 2.0) * 0.2) * sp * 0.8, false, "eb_fireball")
+		"fireball_burst":
 			if shot_t <= 0.0:
-				shot_t = 0.8 if rage else 1.15
+				shot_t = 1.0 if rg else 1.4
 				_kick(1.0)
-				var n: int = 14 + stage.L * 2 + (6 if rage else 0)
+				for s2 in [-1, 1]:
+					var o := position + Vector2(s2 * half_w * 0.5, radius * 0.3)
+					stage.fire_enemy(o, aim_at(o) * sp * 0.6, false, "eb_fireball",
+						{"split_t": 0.8, "split_n": 10 if rg else 8, "split_tex": "eb_fireball_s", "split_speed": sp * 0.75})
+		# ---- 02 碎岩巨蟹：雙鉗雷射＋碎石 ----
+		"pincer_laser":
+			if shot_t <= 0.0:
+				shot_t = 2.2 if rg else 2.8
+				for s2 in [-1, 1]:
+					stage.add_beam({"follow": self, "offset": Vector2(s2 * half_w * 0.7, radius * 0.6),
+						"angle": PI / 2 - s2 * 0.55, "sweep": s2 * (0.5 if rg else 0.38), "width": 34.0,
+						"warn": 0.8, "fire": 1.4, "color": Color(1, 0.45, 0.2)})
+		"rock_split":
+			if shot_t <= 0.0:
+				shot_t = 0.9 if rg else 1.2
+				_kick(1.0)
+				var a := aim_at(position)
+				for k in [-1, 0, 1]:
+					stage.fire_enemy(position + Vector2(0, radius * 0.4), a.rotated(k * 0.35) * sp * 0.65, false, "eb_rock",
+						{"spin": 3.0, "split_t": 0.85, "split_n": 6, "split_tex": "eb_debris", "split_speed": sp * 0.8})
+		# ---- 03 虛空利維坦：虛空電漿環 ----
+		"void_rings":
+			if shot_t <= 0.0:
+				shot_t = 0.7 if rg else 0.95
+				_kick(0.8)
+				seq += 1
+				var n: int = 16 + stage.L + (6 if rg else 0)
+				var off := (0.5 if seq % 2 == 0 else 0.0) * TAU / n
+				for k in n:
+					var v := Vector2.DOWN.rotated(off + k * TAU / n)
+					stage.fire_enemy(position, v * sp * 0.35, false, "eb_plasma", {"accel": v * sp * 0.9})
+		"plasma_spiral":
+			if shot_t <= 0.0:
+				shot_t = 0.09
+				spiral_a += 0.31
+				for k in (3 if rg else 2):
+					var v := Vector2.DOWN.rotated(spiral_a + k * TAU / (3 if rg else 2))
+					stage.fire_enemy(position, v * sp * 0.7, false, "eb_plasma", {"wave_amp": 16.0, "wave_freq": 7.0})
+		# ---- 04 霜翼女武神：冰凍光束＋冰晶爆 ----
+		"frost_beams":
+			if shot_t <= 0.0:
+				shot_t = 2.4 if rg else 3.0
+				for s2 in [-1, 1]:
+					stage.add_beam({"follow": self, "offset": Vector2(s2 * half_w * 0.55, radius * 0.2),
+						"angle": PI / 2 + s2 * 0.75, "sweep": -s2 * (0.55 if rg else 0.42), "width": 30.0,
+						"warn": 0.7, "fire": 1.6, "color": Color(0.55, 0.9, 1.0)})
+				if rg:
+					stage.add_beam({"follow": self, "offset": Vector2(0, radius * 0.6), "angle": PI / 2,
+						"track": true, "width": 26.0, "warn": 1.0, "fire": 0.6, "color": Color(0.7, 0.95, 1.0)})
+		"ice_burst":
+			if shot_t <= 0.0:
+				shot_t = 0.8 if rg else 1.1
+				_kick(1.0)
+				var a := aim_at(position)
+				for k in ([-1, 1] if not rg else [-1, 0, 1]):
+					stage.fire_enemy(position + Vector2(0, radius * 0.5), a.rotated(k * 0.3) * sp * 0.6, false, "eb_ice_crystal",
+						{"spin": 4.0, "split_t": 0.7, "split_n": 7, "split_tex": "eb_ice", "split_speed": sp * 0.85})
+		# ---- 05 煉獄火鳳：火焰羽翼 ----
+		"flame_wings":
+			if shot_t <= 0.0:
+				shot_t = 0.05
+				sweep_a += d * 2.0 + 0.05
+				var sw := sin(sweep_a * 1.6) * 1.0
+				for s2 in [-1, 1]:
+					var o := position + Vector2(s2 * half_w * 0.85, 0)
+					var v := Vector2.DOWN.rotated(s2 * (0.25 + 0.5 * sw))
+					stage.fire_enemy(o, v * sp * (0.9 if rg else 0.75), false, "eb_fireball_s")
+		"flame_rain":
+			if shot_t <= 0.0:
+				shot_t = 0.07 if rg else 0.1
+				var x := position.x + randf_range(-half_w * 1.1, half_w * 1.1)
+				stage.fire_enemy(Vector2(x, position.y + 20), Vector2(randf_range(-30, 30), sp * 0.25), false, "eb_fireball_s",
+					{"accel": Vector2(0, sp * 0.9)})
+				if randi() % 10 == 0:
+					stage.fire_enemy(position, aim_at(position) * sp, false, "eb_fireball")
+		# ---- 06 雙子戰神：交叉火網＋雙雷射 ----
+		"crossfire":
+			if shot_t <= 0.0:
+				shot_t = 0.06 if rg else 0.085
+				sweep_a += 0.12
+				var sw := sin(sweep_a)
+				stage.fire_enemy(position + Vector2(-half_w * 0.6, radius * 0.4), Vector2.DOWN.rotated(-0.55 * sw - 0.15) * sp, false, "eb_laser_red", {"face_vel": true})
+				stage.fire_enemy(position + Vector2(half_w * 0.6, radius * 0.4), Vector2.DOWN.rotated(0.55 * sw + 0.15) * sp, false, "eb_laser_blue", {"face_vel": true})
+		"twin_lasers":
+			if shot_t <= 0.0:
+				shot_t = 2.3 if rg else 3.0
+				stage.add_beam({"follow": self, "offset": Vector2(-half_w * 0.6, radius * 0.5), "angle": PI / 2 + 0.45,
+					"sweep": -0.6, "width": 30.0, "warn": 0.7, "fire": 1.4, "color": Color(1, 0.3, 0.35)})
+				stage.add_beam({"follow": self, "offset": Vector2(half_w * 0.6, radius * 0.5), "angle": PI / 2 - 0.45,
+					"sweep": 0.6, "width": 30.0, "warn": 0.7, "fire": 1.4, "color": Color(0.35, 0.6, 1.0)})
+		# ---- 07 雷霆母艦：閃電波＋落雷＋無人機 ----
+		"lightning_wave":
+			if shot_t <= 0.0:
+				shot_t = 0.8 if rg else 1.1
+				_kick(0.8)
+				var n: int = 12 + stage.L + (4 if rg else 0)
 				var off := randf() * TAU
 				for k in n:
-					stage.fire_enemy(position, Vector2.DOWN.rotated(off + k * TAU / n) * bs() * 0.85, rage and k % 2 == 0)
+					var v := Vector2.DOWN.rotated(off + k * TAU / n)
+					stage.fire_enemy(position, v * sp * 0.7, false, "eb_bolt", {"face_vel": true, "wave_amp": 22.0, "wave_freq": 9.0})
+		"storm_bolts":
+			if shot_t <= 0.0:
+				shot_t = 0.9 if rg else 1.2
+				for k in (3 if rg else 2):
+					var x := randf_range(60, 660)
+					stage.add_beam({"offset": Vector2.ZERO, "position": Vector2(x, 0), "angle": PI / 2, "width": 34.0,
+						"warn": 0.75, "fire": 0.35, "color": Color(0.6, 0.9, 1.0)})
+				var pb: Vector2 = stage.player.position
+				stage.add_beam({"position": Vector2(pb.x, 0), "angle": PI / 2, "width": 34.0,
+					"warn": 0.9, "fire": 0.35, "color": Color(0.6, 0.9, 1.0)})
+		"drones":
+			if shot_t <= 0.0:
+				shot_t = 1.6 if rg else 2.2
+				_kick(0.8)
+				for s2 in [-1, 1]:
+					stage.spawn_enemy("kamikaze", position + Vector2(s2 * half_w * 0.6, 20))
+		# ---- 08 幻影魔眼：重力牽引＋眼球齊射 ----
+		"gravity":
+			if stage.player.alive:
+				var to: Vector2 = position - stage.player.position
+				stage.player.position += to.normalized() * (110.0 if rg else 80.0) * d
+				stage.player.clamp_pos()
+			if shot_t <= 0.0:
+				shot_t = 1.0 if rg else 1.3
+				var n: int = 14 + stage.L
+				var off := randf() * TAU
+				for k in n:
+					stage.fire_enemy(position, Vector2.DOWN.rotated(off + k * TAU / n) * sp * 0.55, false, "eb_plasma")
+		"eye_volley":
+			if shot_t <= 0.0:
+				shot_t = 0.55 if rg else 0.8
+				var eyes := alive_parts()
+				if eyes.is_empty():
+					stage.fire_enemy(position, aim_at(position) * sp, true)
+				for e in eyes:
+					var o: Vector2 = position + e.off
+					stage.fire_enemy(o, aim_at(o) * sp * 0.9, false, "eb_plasma")
+		# ---- 09 審判要塞：審判巨砲＋砲塔 ----
+		"judgment_beam":
+			if shot_t <= 0.0:
+				shot_t = 3.2 if rg else 3.8
+				charge_t = 1.2
+				stage.add_beam({"follow": self, "offset": Vector2(0, radius * 0.5), "angle": PI / 2,
+					"track": true, "width": 70.0, "warn": 1.3, "fire": 1.0, "color": Color(1, 0.85, 0.4)})
+		"turret_volley":
+			if shot_t <= 0.0:
+				shot_t = 0.7 if rg else 1.0
+				var ts := alive_parts()
+				if ts.is_empty():
+					stage.fire_enemy(position, aim_at(position) * sp, true)
+				for tt in ts:
+					var o: Vector2 = position + tt.off
+					var a := aim_at(o)
+					for k in [-1, 0, 1]:
+						stage.fire_enemy(o, a.rotated(k * 0.12) * sp, false, "eb_fireball_s")
+		# ---- 10 歐米茄：星光螺旋＋光劍斬擊 ----
+		"star_spiral":
+			if shot_t <= 0.0:
+				shot_t = 0.08
+				spiral_a += 0.21
+				var arms := 5 if rg else 4
+				for k in arms:
+					stage.fire_enemy(position, Vector2.DOWN.rotated(spiral_a + k * TAU / arms) * sp * 0.65, false, "eb_star", {"spin": 5.0})
+		"blade_slash":
+			if shot_t <= 0.0:
+				shot_t = 0.8 if rg else 1.1
+				_kick(1.0)
+				for s2 in [-1, 1]:
+					var o := position + Vector2(s2 * half_w * 0.7, radius * 0.4)
+					var b = stage.fire_enemy(o, aim_at(o) * sp * 0.75, false, "eb_blade", {"face_vel": true})
+					if b:
+						b.flip_v = true
+		"star_burst":
+			if shot_t <= 0.0:
+				shot_t = 1.3 if rg else 1.7
+				_kick(1.0)
+				var n: int = 12 + stage.L
+				for k in n:
+					var v := Vector2.DOWN.rotated(k * TAU / n)
+					stage.fire_enemy(position, v * sp * 0.6, false, "eb_star",
+						{"spin": 5.0, "accel": -v * sp * 0.6, "reaim_t": 0.9, "reaim_speed": sp * 1.1})
+		# ---- 共用彈幕 ----
+		"fan":
+			if shot_t <= 0.0:
+				shot_t = 0.6 if rg else 0.9
+				_kick(1.0)
+				var a: Vector2 = aim_at(position)
+				var n: int = 5 + stage.L / 2 + (2 if rg else 0)
+				for k in n:
+					stage.fire_enemy(position + Vector2(0, radius * 0.6), a.rotated((k - (n - 1) / 2.0) * 0.14) * sp)
+		"ring":
+			if shot_t <= 0.0:
+				shot_t = 0.8 if rg else 1.15
+				_kick(1.0)
+				var n: int = 14 + stage.L * 2 + (6 if rg else 0)
+				var off := randf() * TAU
+				for k in n:
+					stage.fire_enemy(position, Vector2.DOWN.rotated(off + k * TAU / n) * sp * 0.85, rg and k % 2 == 0)
 		"spiral":
 			if shot_t <= 0.0:
 				shot_t = 0.075
 				spiral_a += 0.23
 				_kick(0.25)
-				var arms := 3 if rage else 2
+				var arms := 3 if rg else 2
 				for k in arms:
-					stage.fire_enemy(position, Vector2.DOWN.rotated(spiral_a + k * TAU / arms) * bs() * 0.8)
+					stage.fire_enemy(position, Vector2.DOWN.rotated(spiral_a + k * TAU / arms) * sp * 0.8)
 		"rain":
 			if shot_t <= 0.0:
-				shot_t = 0.09 if rage else 0.13
+				shot_t = 0.09 if rg else 0.13
 				var x := position.x + randf_range(-half_w, half_w)
-				stage.fire_enemy(Vector2(x, position.y + 40), Vector2(randf_range(-40, 40), bs() * 1.1))
+				stage.fire_enemy(Vector2(x, position.y + 40), Vector2(randf_range(-40, 40), sp * 1.1))
 				if randi() % 8 == 0:
-					var a2: Vector2 = (stage.player.position - position).normalized()
-					stage.fire_enemy(position, a2 * bs() * 1.2, true)
-	if pat_t > 4.2:
-		pat = (pat + 1) % PATTERNS.size()
-		pat_t = 0.0
-		shot_t = 0.6
-		charge_t = 0.6  # 換招前蓄力發光，提示玩家
+					stage.fire_enemy(position, aim_at(position) * sp * 1.2, true)
 
 func damage(v: float) -> bool:
 	if entering:

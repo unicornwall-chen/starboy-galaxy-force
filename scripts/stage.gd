@@ -97,6 +97,9 @@ func _ready() -> void:
 	hud.show_center("STAGE %02d\n%s" % [stage_index + 1, data.name], 1.8, 50)
 
 	_build_events()
+	if Game.autotest_boss:
+		events.clear()
+		end_t = 0.5
 	Game.play_bgm("bgm_03_stage_01_05" if stage_index < 5 else "bgm_04_stage_06_10")
 	var tw := create_tween()
 	tw.tween_property(player, "position:y", Game.H - 220.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -249,6 +252,7 @@ func _physics_process(d: float) -> void:
 		_autopilot(d)
 
 	_update_bullets(d)
+	_update_beams(d)
 	_update_enemies(d)
 	_update_pickups(d)
 	if boss and state in ["boss", "warning"]:
@@ -279,23 +283,85 @@ func add_pbullet(b) -> void:
 	lay_pb.add_child(b)
 	pbullets.append(b)
 
-func fire_enemy(pos: Vector2, vel: Vector2, big := false) -> void:
-	if ebullets.size() > 420:
-		return
+# 魔王專屬子彈的判定半徑
+const EB_RADIUS := {"eb_fireball": 15.0, "eb_fireball_s": 9.0, "eb_rock": 14.0, "eb_debris": 7.0,
+	"eb_plasma": 11.0, "eb_ice": 7.0, "eb_ice_crystal": 12.0, "eb_bolt": 7.0, "eb_laser_red": 6.0,
+	"eb_laser_blue": 6.0, "eb_star": 11.0, "eb_blade": 22.0}
+
+# tex：子彈圖（空字串＝一般敵彈）；opts：分裂、重新瞄準、蛇行、自轉等特殊行為
+func fire_enemy(pos: Vector2, vel: Vector2, big := false, tex := "", opts := {}):
+	if ebullets.size() > 460:
+		return null
 	var b = BulletScript.new()
-	b.texture = Game.tex("bullet_enemy_big" if big else "bullet_enemy")
+	if tex == "":
+		b.texture = Game.tex("bullet_enemy_big" if big else "bullet_enemy")
+		b.radius = 14.0 if big else 8.0
+	else:
+		b.texture = Game.tex(tex)
+		b.radius = EB_RADIUS.get(tex, 9.0)
 	b.position = pos
 	b.vel = vel
-	b.radius = 14.0 if big else 8.0
+	b.life = 9.0
+	for k in opts:
+		b.set(k, opts[k])
 	lay_eb.add_child(b)
 	ebullets.append(b)
+	return b
+
+# 魔王的光束
+var beams: Array = []
+const BeamScript = preload("res://scripts/enemy_beam.gd")
+
+func add_beam(opts: Dictionary):
+	var bm = BeamScript.new()
+	bm.stage = self
+	for k in opts:
+		bm.set(k, opts[k])
+	lay_eb.add_child(bm)
+	beams.append(bm)
+	return bm
+
+func clear_beams() -> void:
+	for bm in beams:
+		bm.queue_free()
+	beams.clear()
+
+func _update_beams(d: float) -> void:
+	for i in range(beams.size() - 1, -1, -1):
+		var bm = beams[i]
+		bm.tick(d)
+		if player.alive and bm.hits(player.position, player.HITBOX):
+			if player.shield_time > 0.0:
+				Game.sfx("sfx_06_shield_deflect", -10, 0.12)
+			elif not player.is_protected():
+				_player_hit()
+		if bm.dead:
+			bm.queue_free()
+			beams.remove_at(i)
+
+func spawn_enemy(kind: String, pos: Vector2, params := {}) -> void:
+	_spawn({"kind": kind, "pos": pos, "p": params})
 
 func _update_bullets(d: float) -> void:
 	for i in range(pbullets.size() - 1, -1, -1):
 		var b = pbullets[i]
 		b.tick(d)
 		var hit := false
-		if boss and state == "boss" and b.position.distance_to(boss.position) < boss.radius + b.radius:
+		var part = boss.hit_part(b.position, b.radius) if boss and state == "boss" else null
+		if part != null:
+			hit = true
+			_spark(b.position)
+			if boss.damage_part(part, b.dmg):
+				explode(boss.position + part.off, 1.6, "sfx_09_explosion_boss")
+				score += 2000
+				shake = 8.0
+				if boss.hp <= 0.0:
+					_boss_killed()
+				else:
+					hud.set_boss_hp(boss.hp / boss.max_hp)
+				hud.refresh()
+			Game.sfx("sfx_07_hit_armor", -16, 0.08)
+		elif boss and state == "boss" and b.position.distance_to(boss.position) < boss.radius + b.radius:
 			hit = true
 			_spark(b.position)
 			if boss.damage(b.dmg):
@@ -325,9 +391,20 @@ func _update_bullets(d: float) -> void:
 			b.queue_free()
 			pbullets.remove_at(i)
 	var pp: Vector2 = player.position
+	var spawn_later: Array = []
 	for i in range(ebullets.size() - 1, -1, -1):
 		var b = ebullets[i]
 		b.tick(d)
+		# 分裂：時間到就炸成一圈小子彈
+		if b.split_t > 0.0 and b.age >= b.split_t:
+			b.dead = true
+			var off := randf() * TAU
+			for k in b.split_n:
+				spawn_later.append([b.position, Vector2.DOWN.rotated(off + k * TAU / b.split_n) * b.split_speed, b.split_tex])
+		# 中途重新瞄準玩家
+		if b.reaim_t > 0.0 and b.age >= b.reaim_t:
+			b.reaim_t = 0.0
+			b.vel = (pp - b.position).normalized() * b.reaim_speed
 		if player.alive and b.position.distance_to(pp) < b.radius + player.HITBOX:
 			if player.shield_time > 0.0:
 				Game.sfx("sfx_06_shield_deflect", -8, 0.06)
@@ -342,6 +419,8 @@ func _update_bullets(d: float) -> void:
 		if b.dead:
 			b.queue_free()
 			ebullets.remove_at(i)
+	for sp in spawn_later:
+		fire_enemy(sp[0], sp[1], false, sp[2], {"face_vel": sp[2] == "eb_ice"})
 
 # ---------- 敵機 ----------
 func _update_enemies(d: float) -> void:
@@ -396,6 +475,7 @@ func _boss_killed() -> void:
 		return
 	score += 20000 + L * 5000
 	_set_state("boss_dying")
+	clear_beams()
 	Game.stop_bgm()
 	for b in ebullets:
 		b.queue_free()
@@ -688,6 +768,7 @@ func continue_game() -> void:
 	player.invuln = 3.0
 	player.ults = maxi(player.ults, 1)
 	clear_enemy_bullets(0)
+	clear_beams()
 	_set_state(death_prev)
 	Game.play_bgm("bgm_05_boss_battle" if boss else ("bgm_03_stage_01_05" if stage_index < 5 else "bgm_04_stage_06_10"))
 	hud.refresh()
@@ -715,11 +796,21 @@ func _autopilot(d: float) -> void:
 		player.position.y = move_toward(player.position.y, Game.H - 280.0, 300.0 * d)
 	if Game.autotest_die:
 		player.position = player.position.move_toward(Vector2(360, 600), 300.0 * d)
-	if player.can_ult() and ((state == "boss" and state_t > 4.0) or (state == "play" and wave_t > 20.0 and enemies.size() >= 5)):
+	if not Game.autotest_boss and player.can_ult() and ((state == "boss" and state_t > 4.0) or (state == "play" and wave_t > 20.0 and enemies.size() >= 5)):
 		use_ult()
 		if not shots_taken.has("ult"):
 			shots_taken["ult"] = true
 			get_tree().create_timer(1.2, false).timeout.connect(func(): _shot("ult"))
+	if Game.autotest_boss:
+		if state == "boss":
+			for k in [3.5, 7.8, 12.0, 16.2]:
+				var nm := "b%04.1f" % k
+				if state_t > k and not shots_taken.has(nm):
+					shots_taken[nm] = true
+					_shot(nm)
+			if state_t > 17.0:
+				get_tree().quit()
+		return
 	var marks := {"1_waves": state == "play" and wave_t > 6.0,
 		"2_mid": state == "play" and _miniboss_alive() and wave_t > 36.0,
 		"3_warning": state == "warning" and state_t > 1.6,

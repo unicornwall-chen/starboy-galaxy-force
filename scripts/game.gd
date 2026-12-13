@@ -66,6 +66,7 @@ const SAVE_PATH := "user://save.cfg"
 
 var H := 1280.0             # 實際畫面高度（寬固定 720，高依手機比例延伸）
 var autotest_die := false
+var autotest_boss := false
 var autotest := 0          # >0 = 自動測試（自動駕駛＋截圖）
 var bgm_on := true
 var sfx_on := true
