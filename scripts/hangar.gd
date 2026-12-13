@@ -20,6 +20,8 @@ var shop_btns := {}
 var cost_l: Label
 var coins_l: Label
 var launch_b: Button
+var lock_l: Label
+var view_ship := "sf01"   # 正在看的戰機（未購買時不會變成出擊機）
 
 func _ready() -> void:
 	size = Vector2(720, Game.H)
@@ -98,6 +100,11 @@ func _ready() -> void:
 	var tw := ship_tex.create_tween().set_loops()
 	tw.tween_property(ship_tex, "position:y", 44.0, 1.2).set_trans(Tween.TRANS_SINE)
 	tw.tween_property(ship_tex, "position:y", 72.0, 1.2).set_trans(Tween.TRANS_SINE)
+	lock_l = Game.label("", 26, Color(1, 0.85, 0.35), 8)
+	lock_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lock_l.size = Vector2(200, 80)
+	lock_l.position = Vector2(60, 130)
+	sp.add_child(lock_l)
 	var lb := Game.button("<", false, 56, 80, 36)
 	lb.position = Vector2(8, 120)
 	lb.pressed.connect(func(): _select_ship(ship_i - 1))
@@ -220,9 +227,14 @@ func _select_pilot(pid: String, sound := true) -> void:
 
 func _select_ship(i: int, sound := true) -> void:
 	ship_i = wrapi(i, 0, ship_ids.size())
-	Game.ship = ship_ids[ship_i]
-	var d: Dictionary = Game.SHIPS[Game.ship]
+	view_ship = ship_ids[ship_i]
+	if Game.owns(view_ship):
+		Game.ship = view_ship
+	var d: Dictionary = Game.SHIPS[view_ship]
+	var own := Game.owns(view_ship)
 	ship_tex.texture = Game.tex(d.tex)
+	ship_tex.modulate = Color.WHITE if own else Color(0.35, 0.35, 0.45)
+	lock_l.text = "" if own else "LOCKED\n%d COINS" % d.price
 	ship_tex.flip_v = d.flip
 	ship_name.text = d.name
 	ship_role.text = d.role
@@ -254,10 +266,22 @@ func _refresh_shop() -> void:
 	cost_l.text = "COST  %d" % cost
 	var ok := cost <= Game.coins
 	cost_l.add_theme_color_override("font_color", Color(1, 0.85, 0.35) if ok else Color(1, 0.35, 0.3))
+	if not Game.owns(view_ship):
+		# 未購買的戰機：出擊鈕變成購買鈕
+		var price: int = Game.SHIPS[view_ship].price
+		launch_b.disabled = Game.coins < price
+		launch_b.text = ("UNLOCK  %d COINS" if Game.coins >= price else "NEED %d COINS") % price
+		return
 	launch_b.disabled = not ok
 	launch_b.text = "LAUNCH!" if ok else "NOT ENOUGH COINS"
 
 func _launch() -> void:
+	if not Game.owns(view_ship):
+		if Game.buy_ship(view_ship):
+			Game.sfx("sfx_15_ui_upgrade", 0)
+			_select_ship(ship_i, false)
+			_refresh_shop()
+		return
 	var cost := Game.sortie_cost(sortie)
 	if cost > Game.coins:
 		return

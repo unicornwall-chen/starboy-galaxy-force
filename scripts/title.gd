@@ -29,15 +29,20 @@ func _ready() -> void:
 	sub.position = Vector2(0, 170)
 	add_child(sub)
 
-	var eric := TextureRect.new()
-	var is_ariel: bool = Game.pilot == "ariel"
-	eric.texture = Game.tex(Game.pilot_def().cockpit)
-	eric.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	eric.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	eric.size = Vector2(480, 465)
-	# ERIC 放左下角；ARIEL（鏡像立繪）放右下角
-	eric.position = Vector2(240 if is_ariel else 0, Game.H - 465)
-	add_child(eric)
+	# ERIC 左下、ARIEL（鏡像立繪）右下，兩位駕駛員一起出現；目前選擇的駕駛員較亮
+	for pid in ["eric", "ariel"]:
+		var pic := TextureRect.new()
+		pic.texture = Game.tex(Game.PILOTS[pid].cockpit)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.size = Vector2(380, 370)
+		pic.position = Vector2(0 if pid == "eric" else 340, Game.H - 370)
+		if pid != Game.pilot:
+			pic.modulate = Color(0.7, 0.7, 0.75)
+		add_child(pic)
+		var nm := Game.label(Game.PILOTS[pid].name, 22, Color(1, 0.9, 0.6) if pid == Game.pilot else Color(0.7, 0.8, 0.95), 5)
+		nm.position = Vector2(16 if pid == "eric" else 610, Game.H - 400)
+		add_child(nm)
 
 	var ship := TextureRect.new()
 	ship.texture = Game.tex(Game.ship_def().tex)
@@ -71,24 +76,24 @@ func _ready() -> void:
 	add_child(hi_label)
 
 	var bgm_b := Game.icon_button("ui_icon_bgm", 80)
-	bgm_b.position = Vector2(20 if is_ariel else 500, Game.H - 190)
+	bgm_b.position = Vector2(260, btn_y + 280)
 	bgm_b.modulate = Color.WHITE if Game.bgm_on else Color(0.4, 0.4, 0.4)
 	bgm_b.pressed.connect(func():
 		Game.set_bgm_on(not Game.bgm_on)
 		bgm_b.modulate = Color.WHITE if Game.bgm_on else Color(0.4, 0.4, 0.4))
 	add_child(bgm_b)
 	var sfx_b := Game.icon_button("ui_icon_sfx", 80)
-	sfx_b.position = Vector2(130 if is_ariel else 610, Game.H - 190)
+	sfx_b.position = Vector2(380, btn_y + 280)
 	sfx_b.modulate = Color.WHITE if Game.sfx_on else Color(0.4, 0.4, 0.4)
 	sfx_b.pressed.connect(func():
 		Game.set_sfx_on(not Game.sfx_on)
 		sfx_b.modulate = Color.WHITE if Game.sfx_on else Color(0.4, 0.4, 0.4))
 	add_child(sfx_b)
 
-	var ver := Game.label("v0.3  PROTOTYPE", 18, Color(0.7, 0.75, 0.9), 4)
-	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_ariel else HORIZONTAL_ALIGNMENT_RIGHT
+	var ver := Game.label("v0.4", 18, Color(0.7, 0.75, 0.9), 4)
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ver.size = Vector2(690, 30)
-	ver.position = Vector2(24 if is_ariel else 0, Game.H - 60)
+	ver.position = Vector2(0, 14)
 	add_child(ver)
 
 	_build_select()
