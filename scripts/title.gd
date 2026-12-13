@@ -112,7 +112,7 @@ func _ready() -> void:
 		add_child(fs)
 	start.pressed.connect(func(): Game.go_fullscreen(), CONNECT_ONE_SHOT)
 
-	var ver := Game.label("v0.10.1", 18, Color(0.7, 0.75, 0.9), 4)
+	var ver := Game.label("v0.11", 18, Color(0.7, 0.75, 0.9), 4)
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ver.size = Vector2(690, 30)
 	ver.position = Vector2(0, 14)

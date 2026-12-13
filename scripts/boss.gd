@@ -37,6 +37,8 @@ const RIGS := {
 	"boss_03_void_leviathan": preload("res://scripts/rigs/boss03_rig.gd"),
 	"boss_04_frost_valkyrie": preload("res://scripts/rigs/boss04_rig.gd"),
 	"boss_05_inferno_phoenix": preload("res://scripts/rigs/boss05_rig.gd"),
+	"boss_06_gemini_dreadnought": preload("res://scripts/rigs/boss06_rig.gd"),
+	"boss_07_tempest_carrier": preload("res://scripts/rigs/boss07_rig.gd"),
 }
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
 # 各魔王招式輪替表（依設計總表的 Signature Attack；前兩招是專屬武裝）
@@ -242,6 +244,22 @@ func _anim_rig(d: float) -> void:
 				pv.rotation = sin(t * 1.8) * 0.1 - tilt * 0.18
 			"core":
 				core_node = pv
+			"ship":
+				# 雙子艦：兩艘交錯上下浮動
+				pv.position = pv.get_meta("base") + Vector2(0, sin(t * 1.6 + (PI if side > 0 else 0.0)) * 3.0)
+			"glow":
+				# 能量橋：亮度閃爍、微微脈動
+				var g := 0.82 + 0.12 * sin(t * 13.0) + randf() * 0.1
+				pv.modulate = Color(g, g, g, 1.0)
+				pv.scale = Vector2(1.0, 1.0 + 0.04 * sin(t * 20.0))
+			"coil":
+				# 特斯拉線圈：抖動、充電發亮
+				pv.rotation = side * sin(t * 3.0 + ph) * 0.05
+				var cg := 1.0 + 0.2 * maxf(0.0, sin(t * 7.0 + ph)) + recoil * 0.3
+				pv.modulate = Color(cg, cg, cg, 1.0)
+			"ring":
+				# 外環：來回轉動，狂暴時轉更快
+				pv.rotation = sin(t * (0.6 if not rage else 1.2)) * 0.08
 	# 核心脈動、噴焰跳動
 	if core_node:
 		var pulse := 1.0 + 0.06 * sin(t * 5.0) + 0.12 * recoil
@@ -257,7 +275,7 @@ func _anim_rig(d: float) -> void:
 			rig_spr[n].texture = load(rig_dir + n + "_dmg.png")
 		var boom := 0
 		for n in rig:
-			if String(rig[n].get_meta("role")) in ["wing", "claw", "fin", "core", "tail"] and boom < 3:
+			if String(rig[n].get_meta("role")) in ["wing", "claw", "fin", "core", "tail", "ship", "coil"] and boom < 3:
 				stage.explode(rig[n].global_position, 1.6, "sfx_09_explosion_boss")
 				boom += 1
 

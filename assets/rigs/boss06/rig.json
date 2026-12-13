@@ -1,0 +1,57 @@
+{
+ "parts": {
+  "bridge": {
+   "pivot": [
+    0.0,
+    -0.4
+   ],
+   "offset": [
+    -73.0,
+    -109.0
+   ]
+  },
+  "ship_l": {
+   "pivot": [
+    -145.3,
+    -0.6
+   ],
+   "offset": [
+    -115.8,
+    -259.0
+   ]
+  },
+  "ship_r": {
+   "pivot": [
+    145.3,
+    -0.3
+   ],
+   "offset": [
+    -115.8,
+    -258.8
+   ]
+  }
+ },
+ "order": [
+  "bridge",
+  "ship_l",
+  "ship_r"
+ ],
+ "roles": {
+  "bridge": [
+   "glow",
+   0
+  ],
+  "ship_l": [
+   "ship",
+   -1
+  ],
+  "ship_r": [
+   "ship",
+   1
+  ]
+ },
+ "content": [
+  520,
+  518
+ ]
+}
