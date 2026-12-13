@@ -171,6 +171,7 @@ func _build_rig(R) -> void:
 		f.centered = false
 		f.offset = Vector2(-f.texture.get_width() / 2.0, -f.texture.get_height())
 		f.position = fp
+		f.flip_h = fp.x > 0  # 左右兩側互為鏡像
 		f.material = material
 		add_child(f)
 		rig_flames.append(f)
@@ -213,8 +214,10 @@ func _anim_rig(d: float) -> void:
 	# 核心脈動、噴焰跳動
 	var pulse := 1.0 + 0.06 * sin(t * 5.0) + 0.12 * recoil
 	rig.core.scale = Vector2(pulse, pulse)
+	# 噴焰跳動，並隨左右移動往反方向甩（像拖著尾焰）
 	for f in rig_flames:
-		f.scale = Vector2(randf_range(0.85, 1.1), randf_range(0.75, 1.3))
+		f.scale = Vector2(randf_range(0.85, 1.1), randf_range(0.75, 1.3) * (1.0 + 0.25 * absf(tilt)))
+		f.rotation = lerpf(f.rotation, -tilt * 0.7, 8.0 * d)
 	# 血量剩一半：換上受損版零件
 	if not rig_dmg and hp < max_hp * 0.5:
 		rig_dmg = true
@@ -260,7 +263,7 @@ func tick(d: float) -> void:
 	if flash > 0.0:
 		flash = maxf(0.0, flash - d)
 		var on := flash > 0.0 and int(flash * 33.0) % 2 == 0
-		material.set_shader_parameter("flash", 0.42 if on else 0.0)
+		material.set_shader_parameter("flash", 0.3 if on else 0.0)
 	if rage:
 		self_modulate = Color(1.0, 0.75 + 0.25 * sin(t * 10.0), 0.75 + 0.25 * sin(t * 10.0))
 	if aura:
@@ -287,13 +290,13 @@ func tick(d: float) -> void:
 	_update_parts()
 	_anim_rig(d)
 	if entering:
-		position.y = lerpf(position.y, 260.0, 1.1 * d)
-		if position.y > 250.0:
+		position.y = lerpf(position.y, 300.0, 1.1 * d)
+		if position.y > 290.0:
 			entering = false
 			t = 0.0
 		return
 	position.x = 360.0 + sin(t * 0.55) * (300.0 - half_w * 0.6)
-	position.y = 260.0 + sin(t * 1.1) * 30.0 - recoil * 12.0
+	position.y = 300.0 + sin(t * 1.1) * 30.0 - recoil * 12.0
 	if stage.player_dead():
 		return
 	if not rage and hp < max_hp * 0.5:
