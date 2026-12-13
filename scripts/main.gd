@@ -4,8 +4,11 @@ extends Node
 const TitleScript = preload("res://scripts/title.gd")
 const StageScript = preload("res://scripts/stage.gd")
 const HangarScript = preload("res://scripts/hangar.gd")
+const LobbyScript = preload("res://scripts/lobby.gd")
 
 var current: Node = null
+var lobby_shot := false
+var coop_auto := ""   # 自動測試連線雙打：host / guest
 
 func _ready() -> void:
 	Game.h_changed.connect(_on_h_changed)
@@ -24,6 +27,10 @@ func _ready() -> void:
 			Game.autotest_gif = true
 		if a == "--bossonly":
 			Game.autotest_boss = true
+		if a == "--lobbyshot":
+			lobby_shot = true
+		if a.begins_with("--coop="):
+			coop_auto = a.split("=")[1]
 		if a == "--shiptest":
 			Game.autotest_ship = true
 		if a == "--die":
@@ -46,7 +53,24 @@ func _ready() -> void:
 			get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/0_title.png")
 			get_tree().quit()
 			return
-	if Game.autotest > 0:
+	# 網頁版：網址帶 ?room=1234 就直接開大廳加入那個房間（朋友傳來的邀請連結）
+	var join_room := ""
+	if OS.has_feature("web"):
+		var q = JavaScriptBridge.eval("(function(){var q=new URLSearchParams(location.search);return (q.get('coop')||'')+'|'+(q.get('room')||'')+'|'+(q.get('autotest')||'');})()")
+		if typeof(q) == TYPE_STRING:
+			var parts: PackedStringArray = q.split("|")
+			if parts[0] != "":
+				coop_auto = parts[0]
+			if parts[2] != "":
+				Game.autotest = int(parts[2])
+			if parts[1].length() == 4 and parts[1].is_valid_int():
+				join_room = parts[1]
+	if join_room != "":
+		goto_lobby()
+		current.join_code(join_room)
+	elif coop_auto != "":
+		goto_lobby()
+	elif Game.autotest > 0:
 		goto_stage(Game.autotest - 1)
 	else:
 		goto_title()
@@ -66,7 +90,16 @@ func _swap(n: Node) -> void:
 	current = n
 	add_child(n)
 
+func goto_lobby() -> void:
+	Game.coop = {}
+	var l = LobbyScript.new()
+	l.main = self
+	l.auto = coop_auto
+	_swap(l)
+
 func goto_title() -> void:
+	Game.coop = {}
+	Net.close()
 	var t = TitleScript.new()
 	t.main = self
 	_swap(t)

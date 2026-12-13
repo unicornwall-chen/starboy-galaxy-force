@@ -74,10 +74,14 @@ func _ready() -> void:
 	start.position = Vector2(120, btn_y)
 	start.pressed.connect(func(): main.goto_hangar(Game.unlocked - 1))
 	add_child(start)
-	var sel := Game.button("STAGES / CAMPAIGN", false, 480, 84, 32)
+	var sel := Game.button("STAGES", false, 232, 84, 30)
 	sel.position = Vector2(120, btn_y + 120)
 	sel.pressed.connect(func(): select_panel.visible = true)
 	add_child(sel)
+	var co := Game.button("CO-OP", false, 232, 84, 30)
+	co.position = Vector2(368, btn_y + 120)
+	co.pressed.connect(func(): main.goto_lobby())
+	add_child(co)
 
 	hi_label = Game.label("HI-SCORE  %d      COINS  %d" % [Game.high_score, Game.coins], 26, Color(1, 0.85, 0.4))
 	hi_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -108,7 +112,7 @@ func _ready() -> void:
 		add_child(fs)
 	start.pressed.connect(func(): Game.go_fullscreen(), CONNECT_ONE_SHOT)
 
-	var ver := Game.label("v0.8", 18, Color(0.7, 0.75, 0.9), 4)
+	var ver := Game.label("v0.9", 18, Color(0.7, 0.75, 0.9), 4)
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ver.size = Vector2(690, 30)
 	ver.position = Vector2(0, 14)

@@ -90,6 +90,10 @@ var rig_dmg := false
 var rig_flames: Array = []
 var wing_open := 0.0
 var breaking := false
+# ---- 連線雙打：隊友端的魔王只顯示 ----
+var puppet := false
+var net_pos := Vector2(360, -200)
+var net_move := ""
 
 func setup(st, texname: String) -> void:
 	stage = st
@@ -206,8 +210,8 @@ func _anim_rig(d: float) -> void:
 	for n in ["cannon_l", "cannon_r"]:
 		var c: Node2D = rig[n]
 		var want := 0.0
-		if stage.player.alive:
-			want = (stage.player.position - c.global_position).angle() - PI / 2 - rotation
+		if stage.player.alive or stage.mate:
+			want = (stage.target_pos(c.global_position) - c.global_position).angle() - PI / 2 - rotation
 		want = clampf(wrapf(want, -PI, PI), -0.6, 0.6)
 		c.rotation = lerp_angle(c.rotation, want, 5.0 * d)
 		c.position = c.get_meta("base") + Vector2(0, -16.0 * recoil).rotated(c.rotation)
@@ -289,6 +293,13 @@ func tick(d: float) -> void:
 	smoke.amount = 30 if r > 0.3 else 50
 	_update_parts()
 	_anim_rig(d)
+	if puppet:
+		position = position.lerp(net_pos, clampf(10.0 * d, 0.0, 1.0))
+		if net_move == "gravity" and stage.player.alive:
+			var to: Vector2 = position - stage.player.position
+			stage.player.position += to.normalized() * (110.0 if rage else 80.0) * d
+			stage.player.clamp_pos()
+		return
 	if entering:
 		position.y = lerpf(position.y, 300.0, 1.1 * d)
 		if position.y > 290.0:
@@ -347,7 +358,7 @@ func damage_part(pt: Dictionary, v: float) -> bool:
 	return false
 
 func aim_at(from: Vector2) -> Vector2:
-	return (stage.player.position - from).normalized()
+	return (stage.target_pos(from) - from).normalized()
 
 # ================= 專屬武裝 =================
 func _do_move(kind: String, d: float) -> void:
@@ -474,7 +485,7 @@ func _do_move(kind: String, d: float) -> void:
 					var x := randf_range(60, 660)
 					stage.add_beam({"offset": Vector2.ZERO, "position": Vector2(x, 0), "angle": PI / 2, "width": 34.0,
 						"warn": 0.75, "fire": 0.35, "color": Color(0.6, 0.9, 1.0)})
-				var pb: Vector2 = stage.player.position
+				var pb: Vector2 = stage.target_pos(position)
 				stage.add_beam({"position": Vector2(pb.x, 0), "angle": PI / 2, "width": 34.0,
 					"warn": 0.9, "fire": 0.35, "color": Color(0.6, 0.9, 1.0)})
 		"drones":

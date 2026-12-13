@@ -45,7 +45,7 @@ func tick(d: float) -> void:
 	t += d
 	if not firing:
 		if track and stage.player.alive:
-			angle = lerp_angle(angle, (stage.player.position - position).angle(), 6.0 * d)
+			angle = lerp_angle(angle, (stage.target_pos(position) - position).angle(), 6.0 * d)
 		line.width = 2.0 + 4.0 * (t / warn)
 		line.default_color.a = 0.35 + 0.5 * absf(sin(t * 18.0))
 		if t >= warn:

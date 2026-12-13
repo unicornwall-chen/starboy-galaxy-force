@@ -24,6 +24,8 @@ var dead := false
 var flash := 0.0
 var phase := 0
 var entered := false
+var puppet := false   # 連線雙打的隊友端：只顯示，位置由房主同步
+var net_id := 0
 
 func setup(st, k: String, pos: Vector2, params := {}) -> void:
 	stage = st
@@ -50,7 +52,7 @@ func bullet_speed() -> float:
 	return 230.0 + stage.L * 14.0
 
 func aim() -> Vector2:
-	return (stage.player.position - position).normalized()
+	return (stage.target_pos(position) - position).normalized()
 
 func tick(d: float) -> void:
 	t += d
@@ -59,6 +61,11 @@ func tick(d: float) -> void:
 		flash = maxf(0.0, flash - d)
 		var on := flash > 0.0 and int(flash * 33.0) % 2 == 0
 		material.set_shader_parameter("flash", 0.8 if on else 0.0)
+	if puppet:
+		if kind == "kamikaze":
+			rotation += 6.0 * d
+		position += vel * d
+		return
 	match kind:
 		"scout":
 			position.y += float(p.get("spd", 280.0)) * d

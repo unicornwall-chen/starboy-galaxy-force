@@ -45,6 +45,13 @@ var nose_spr: Sprite2D
 var wall: Node2D
 var hole: Node2D
 var _storm_cd := 0.0
+# ---- 連線雙打 ----
+var remote := false            # true＝隊友的戰機（位置由網路帶過來）
+var net_target := Vector2.ZERO
+var down := false              # 被打倒、等隊友來救
+var pod: Node2D
+var pod_ring: Sprite2D
+var pod_arc: Line2D
 
 # 絕招狀態
 var ult_active := ""
@@ -130,16 +137,40 @@ func _ready() -> void:
 	hex_spr.scale = Vector2(0.85, 0.85)
 	hex_spr.visible = false
 	add_child(hex_spr)
+	# 被打倒時的求救訊號
+	pod = Node2D.new()
+	pod.visible = false
+	add_child(pod)
+	pod_ring = Sprite2D.new()
+	pod_ring.texture = Game.tex("ring")
+	pod_ring.modulate = Color(1, 0.3, 0.3, 0.9)
+	pod_ring.scale = Vector2(0.5, 0.5)
+	pod.add_child(pod_ring)
+	pod_arc = Line2D.new()
+	pod_arc.width = 8.0
+	pod_arc.default_color = Color(0.4, 1.0, 0.5)
+	pod.add_child(pod_arc)
+	var help := Game.label("HELP!", 22, Color(1, 0.85, 0.4), 5)
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help.size = Vector2(160, 30)
+	help.position = Vector2(-80, -100)
+	pod.add_child(help)
 
 func tick(d: float) -> void:
 	if not alive:
 		return
 	t += d
 	var mv := Vector2.ZERO
-	if Input.is_physical_key_pressed(KEY_LEFT) or Input.is_physical_key_pressed(KEY_A): mv.x -= 1
-	if Input.is_physical_key_pressed(KEY_RIGHT) or Input.is_physical_key_pressed(KEY_D): mv.x += 1
-	if Input.is_physical_key_pressed(KEY_UP) or Input.is_physical_key_pressed(KEY_W): mv.y -= 1
-	if Input.is_physical_key_pressed(KEY_DOWN) or Input.is_physical_key_pressed(KEY_S): mv.y += 1
+	if remote:
+		# 隊友：平滑跟上網路傳來的位置，太遠就直接瞬移
+		if position.distance_to(net_target) > 260.0:
+			position = net_target
+		position = position.lerp(net_target, clampf(14.0 * d, 0.0, 1.0))
+	else:
+		if Input.is_physical_key_pressed(KEY_LEFT) or Input.is_physical_key_pressed(KEY_A): mv.x -= 1
+		if Input.is_physical_key_pressed(KEY_RIGHT) or Input.is_physical_key_pressed(KEY_D): mv.x += 1
+		if Input.is_physical_key_pressed(KEY_UP) or Input.is_physical_key_pressed(KEY_W): mv.y -= 1
+		if Input.is_physical_key_pressed(KEY_DOWN) or Input.is_physical_key_pressed(KEY_S): mv.y += 1
 	position += mv.normalized() * speed * d
 	clamp_pos()
 	# 側傾：依實際水平速度（拖曳或鍵盤都算）讓機身沿縱軸翻滾，最大約 55 度
@@ -163,8 +194,8 @@ func tick(d: float) -> void:
 			shield_spr.visible = false
 			hex_spr.visible = false
 
-	# 絕招補充
-	if ults < max_ults:
+	# 絕招補充（隊友的由隊友自己算）
+	if ults < max_ults and not remote:
 		ult_charge += d / ult_recharge_time
 		if ult_charge >= 1.0:
 			ult_charge = 0.0
@@ -188,7 +219,7 @@ func tick(d: float) -> void:
 		w.position = w.position.lerp(target, (16.0 if ship_id == "sf06" else 10.0) * d)
 
 	# MANDY：每 40 秒自動補 1 格血
-	if pilot_id == "mandy":
+	if pilot_id == "mandy" and not remote:
 		regen_t += d
 		if regen_t >= 40.0:
 			regen_t = 0.0
@@ -643,7 +674,7 @@ func _absorb() -> void:
 	absorbed += 1
 	nose_spr.modulate.a = 1.0
 	Game.sfx("sfx_06_shield_deflect", -10, 0.06)
-	if ults < max_ults:
+	if ults < max_ults and not remote:
 		ult_charge += 1.0 / 20.0
 		if ult_charge >= 1.0:
 			ult_charge = 0.0
@@ -773,3 +804,53 @@ func _hole_tick(d: float) -> void:
 			stage.hurt(e, (30.0 + stage.L * 3.0) * d)
 	if stage.boss and stage.state == "boss":
 		stage.hurt(stage.boss, stage.boss.max_hp * 0.016 * d)
+
+
+# ================= 連線雙打：倒下與救援 =================
+func set_down() -> void:
+	if down:
+		return
+	if ult_active != "":
+		ult_t = 0.0
+		_end_ult()
+	down = true
+	alive = false
+	visible = true
+	ship.visible = true
+	ship.modulate = Color(1, 1, 1, 0.35)
+	for w in wings:
+		w.visible = false
+	shield_spr.visible = false
+	hex_spr.visible = false
+	shield_time = 0.0
+	pod.visible = true
+	set_revive_progress(0.0)
+	var tw := pod_ring.create_tween().set_loops()
+	tw.tween_property(pod_ring, "scale", Vector2(0.62, 0.62), 0.4)
+	tw.tween_property(pod_ring, "scale", Vector2(0.5, 0.5), 0.4)
+	pod.set_meta("tw", tw)
+
+func revive() -> void:
+	if not down:
+		return
+	down = false
+	alive = true
+	if not remote:
+		hp = 2
+	invuln = 3.0
+	ship.modulate = Color.WHITE
+	pod.visible = false
+	if pod.has_meta("tw"):
+		pod.get_meta("tw").kill()
+	Game.sfx("sfx_15_ui_upgrade", 0)
+
+# 救援進度（0～1）：綠色圓弧
+func set_revive_progress(f: float) -> void:
+	var pts := PackedVector2Array()
+	if f > 0.0:
+		var n := int(40 * f) + 1
+		for k in n + 1:
+			var a := -PI / 2 + TAU * f * k / n
+			pts.append(Vector2(cos(a), sin(a)) * 70.0)
+	pod_arc.points = pts
+	pod_ring.modulate = Color(0.4, 1.0, 0.5, 0.9) if f > 0.0 else Color(1, 0.3, 0.3, 0.9)

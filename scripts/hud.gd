@@ -29,6 +29,7 @@ var edge_tw: Tween
 var pause_panel: Control
 var center_l: Label
 var _low_t := 0.0
+var mate_l: Label
 
 const HP_W := 300.0
 const POW_W := 250.0
@@ -236,6 +237,17 @@ func _process(d: float) -> void:
 
 func refresh() -> void:
 	var pl = stage.player
+	if stage.mate:
+		if mate_l == null:
+			mate_l = Game.label("", 18, Color(0.7, 0.95, 1), 4)
+			mate_l.position = Vector2(14, 150)
+			root.add_child(mate_l)
+		var mt = stage.mate
+		mate_l.text = "P%d %s  %s" % [1 if stage.guest else 2, Game.PILOTS[mt.pilot_id].name,
+			"DOWN!" if mt.down else "HP " + "|".repeat(maxi(0, mt.hp))]
+		mate_l.modulate = Color(1, 0.4, 0.4) if mt.down else Color.WHITE
+	elif mate_l:
+		mate_l.text = ""
 	score_l.text = "SCORE %d" % stage.score
 	hi_l.text = "HI %d" % maxi(Game.high_score, stage.score)
 	# 血量：亮格依比例裁切；低血量切換警戒條
@@ -415,6 +427,10 @@ func _build_pause() -> void:
 	var items := [["RESUME", true, func(): set_paused(false)],
 		["RETRY", false, func(): stage.main.goto_stage(stage.stage_index)],
 		["TITLE", false, func(): stage.main.goto_title()]]
+	if not Game.coop.is_empty():
+		# 連線中不能真的暫停（隊友還在打），只能離開
+		items = [["RESUME", true, func(): set_paused(false)],
+			["LEAVE GAME", false, func(): stage.main.goto_title()]]
 	for i in items.size():
 		var b := Game.button(items[i][0], items[i][1], 400, 80, 32)
 		b.position = Vector2(60, 130 + i * 100)
@@ -439,7 +455,8 @@ func set_paused(v: bool) -> void:
 	if stage.state in ["clear", "dead"]:
 		return
 	pause_panel.visible = v
-	stage.get_tree().paused = v
+	if Game.coop.is_empty():
+		stage.get_tree().paused = v
 
 # ================= 結算：MISSION CLEAR! =================
 func _overlay(col: Color) -> Control:
@@ -529,7 +546,11 @@ func show_clear(st: Dictionary) -> void:
 	if stage.stage_index < Game.STAGES.size() - 1:
 		var nb := Game.button("NEXT STAGE", true, 460, 84, 34)
 		nb.position = Vector2(130, by)
-		nb.pressed.connect(func(): stage.main.goto_hangar(stage.stage_index + 1))
+		nb.pressed.connect(func():
+			if Game.coop.is_empty():
+				stage.main.goto_hangar(stage.stage_index + 1)
+			else:
+				stage.main.goto_lobby())
 		c.add_child(nb)
 	else:
 		var fin := Game.label("ALL STAGES CLEARED!", 34, Color(0.6, 1, 0.8), 6)
@@ -546,6 +567,8 @@ func _small_buttons(c: Control, y: float) -> void:
 	var items := [["RETRY", func(): stage.main.goto_stage(stage.stage_index)],
 		["HANGAR", func(): stage.main.goto_hangar(stage.stage_index)],
 		["TITLE", func(): stage.main.goto_title()]]
+	if not Game.coop.is_empty():
+		items = [["LOBBY", func(): stage.main.goto_lobby()], ["TITLE", func(): stage.main.goto_title()]]
 	for i in items.size():
 		var b := Game.button(items[i][0], false, 196, 70, 28)
 		b.position = Vector2(48 + i * 212, y)
@@ -701,7 +724,10 @@ func show_failed(st: Dictionary) -> void:
 		Game.sfx("sfx_14_ui_click", -2, 0.0)
 		if cd.n <= 0:
 			give_up.call())
-	timer.start()
+	if not Game.coop.is_empty():
+		give_up.call()   # 連線雙打沒有接關，回大廳再挑戰
+	else:
+		timer.start()
 	yes.pressed.connect(func():
 		if cd.done:
 			return

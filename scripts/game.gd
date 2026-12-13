@@ -81,6 +81,7 @@ const SHOP := {
 	"magnet": {"name": "ITEM MAGNET", "cost": 80},
 }
 
+var coop := {}               # 連線雙打中：{role, mate_pilot, mate_ship}
 var autotest_ship := false  # --shiptest：滿火力測試武器與絕招
 var pilot := "eric"
 var ship := "sf01"

@@ -47,6 +47,7 @@ jobs:
           ./godot --headless --path . --import || true
           ./godot --headless --path . --export-release "Web (GitHub Pages / itch.io)" build/web/index.html
           test -f build/web/index.html
+          cp web_extra/peerjs.min.js web_extra/net.js build/web/   # 連線雙打用的 PeerJS
           touch build/web/.nojekyll
           ls -la build/web
 

@@ -33,6 +33,7 @@ var chain := 0            # SF-05 連鎖閃電：打中後再跳幾個敵人
 var poison := 0.0         # SF-06 毒針：每層每秒傷害
 var gravity := 0.0        # SF-08 重力彈：吸掉這個半徑內的敵彈
 var slowed := false       # 敵彈：已被重力核心減速
+var ti := 0               # 敵彈圖編號（連線同步用）
 
 func tick(d: float) -> void:
 	life -= d
