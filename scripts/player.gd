@@ -38,7 +38,10 @@ func _ready() -> void:
 		add_child(w)
 		wings.append(w)
 	ship = Sprite2D.new()
-	ship.texture = Game.tex("player")
+	ship.texture = Game.tex("player_bank")  # 上下留白，給側傾透視用
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/bank.gdshader")
+	ship.material = mat
 	ship.scale = Vector2(SHIP_SCALE, SHIP_SCALE)
 	ship.flip_v = true  # 原圖機鼻朝下，翻成朝上
 	add_child(ship)
@@ -68,10 +71,10 @@ func tick(d: float) -> void:
 	# 側傾：依實際水平速度（拖曳或鍵盤都算）讓機身壓扁＋斜切＋微旋轉
 	var vx := (position.x - last_x) / maxf(d, 0.001)
 	last_x = position.x
-	bank = lerpf(bank, clampf(vx / 650.0, -1.0, 1.0), 9.0 * d)
-	ship.scale.x = SHIP_SCALE * (1.0 - 0.22 * absf(bank))
-	ship.skew = bank * 0.22
-	ship.rotation = bank * 0.09
+	bank = lerpf(bank, clampf(vx / 600.0, -1.0, 1.0), 7.0 * d)
+	# 側傾：依實際水平速度（拖曳或鍵盤都算）讓機身沿縱軸翻滾，最大約 55 度
+	ship.material.set_shader_parameter("roll", bank * 0.95)
+	ship.position.x = bank * 4.0
 
 	if invuln > 0.0:
 		invuln -= d
@@ -90,7 +93,6 @@ func tick(d: float) -> void:
 		var side: int = w.get_meta("side")
 		var target := Vector2(side * 78, 30 + sin(t * 3.0 + side) * 8.0)
 		w.position = w.position.lerp(target, 10.0 * d)
-		w.skew = bank * 0.2
 
 	fire_cd -= d
 	if fire_cd <= 0.0:
