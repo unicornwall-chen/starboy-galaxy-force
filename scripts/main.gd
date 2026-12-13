@@ -3,14 +3,34 @@ extends Node
 
 const TitleScript = preload("res://scripts/title.gd")
 const StageScript = preload("res://scripts/stage.gd")
+const HangarScript = preload("res://scripts/hangar.gd")
 
 var current: Node = null
 
 func _ready() -> void:
 	# 自動測試模式：godot --path . -- --autotest=1
+	# 先讀測試參數（駕駛員／戰機），再處理截圖模式
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--ship="):
+			Game.ship = a.split("=")[1]
+		if a.begins_with("--pilot="):
+			Game.pilot = a.split("=")[1]
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--autotest="):
 			Game.autotest = int(a.split("=")[1])
+		if a == "--die":
+			Game.autotest_die = true
+		if a.begins_with("--ship="):
+			Game.ship = a.split("=")[1]
+		if a.begins_with("--pilot="):
+			Game.pilot = a.split("=")[1]
+		if a == "--hangarshot":
+			goto_hangar(0)
+			await get_tree().create_timer(1.5).timeout
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/0_hangar.png")
+			get_tree().quit()
+			return
 		if a == "--titleshot":
 			goto_title()
 			await get_tree().create_timer(1.5).timeout
@@ -34,6 +54,12 @@ func goto_title() -> void:
 	var t = TitleScript.new()
 	t.main = self
 	_swap(t)
+
+func goto_hangar(i: int) -> void:
+	var h = HangarScript.new()
+	h.target_stage = clampi(i, 0, Game.STAGES.size() - 1)
+	h.main = self
+	_swap(h)
 
 func goto_stage(i: int) -> void:
 	var s = StageScript.new()

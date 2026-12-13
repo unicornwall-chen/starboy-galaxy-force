@@ -46,6 +46,11 @@ var hp_lost := 0
 var shake := 0.0
 var rng := RandomNumberGenerator.new()
 var shots_taken := {}
+var coins_committed := 0
+var magnet_all := false
+var death_prev := "play"
+var continues := 0
+var bg_base := Color(0.55, 0.58, 0.68)
 
 func _ready() -> void:
 	L = stage_index
@@ -58,7 +63,7 @@ func _ready() -> void:
 	bg.region_enabled = true
 	bg.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	bg.region_rect = Rect2(0, 0, 720, Game.H)
-	bg.modulate = Color(0.55, 0.58, 0.68)
+	bg.modulate = bg_base
 	add_child(bg)
 	_add_starfield()
 
@@ -69,7 +74,17 @@ func _ready() -> void:
 	lay_pb = Node2D.new(); world.add_child(lay_pb)
 	player = PlayerScript.new()
 	player.stage = self
-	player.power = mini(4, 1 + L / 2)
+	player.setup(Game.ship, Game.pilot)
+	# 出擊前購買的項目
+	var so: Dictionary = Game.sortie
+	player.power = maxi(mini(4, 1 + L / 2), int(so.get("pow", 1)))
+	if so.get("shield", false):
+		player.shields += 1
+	if so.get("ult", false):
+		player.ults += 1
+		player.max_ults += 1
+	magnet_all = so.get("magnet", false)
+	Game.sortie = {}  # 買的東西只用在這一次出擊
 	player.position = Vector2(360, Game.H + 170)
 	world.add_child(player)
 	lay_eb = Node2D.new(); world.add_child(lay_eb)
@@ -195,18 +210,24 @@ func _physics_process(d: float) -> void:
 				_spawn(events[ev_i])
 				ev_i += 1
 			if ev_i >= events.size() and wave_t > end_t and (enemies.is_empty() or wave_t > end_t + 8.0):
-				_set_state("warning")
-				Game.stop_bgm()
-				Game.sfx("sfx_13_boss_warning", 0)
-				hud.show_warning()
+				_start_boss_intro()
 		"warning":
-			if state_t > 2.6:
+			# 三階段魔王降臨：0~1.2 紅燈暗化 → 1.2~2.8 警告字樣 → 2.8~4.5 魔王壓境、血條就位
+			if state_t > 1.2 and not shots_taken.has("_ph2"):
+				shots_taken["_ph2"] = true
+				hud.boss_intro_banner(data.boss_name, stage_index + 1)
+				shake = 12.0
+			if state_t > 2.8 and boss == null:
 				boss = BossScript.new()
 				boss.setup(self, data.boss)
 				lay_enemy.add_child(boss)
+				create_tween().tween_property(bg, "modulate", bg_base, 1.2)
+				hud.edge_alarm(false)
 				hud.show_boss_bar(data.boss_name)
 				hud.set_boss_hp(1.0)
 				Game.play_bgm("bgm_05_boss_battle")
+				shake = 16.0
+			if state_t > 4.5:
 				_set_state("boss")
 		"boss_dying":
 			if fmod(state_t, 0.18) < d and boss:
@@ -230,7 +251,7 @@ func _physics_process(d: float) -> void:
 	_update_bullets(d)
 	_update_enemies(d)
 	_update_pickups(d)
-	if boss and state == "boss":
+	if boss and state in ["boss", "warning"]:
 		boss.tick(d)
 
 	if shake > 0.0:
@@ -238,6 +259,13 @@ func _physics_process(d: float) -> void:
 		world.position = Vector2(randf_range(-shake, shake), randf_range(-shake, shake))
 	else:
 		world.position = Vector2.ZERO
+
+func _start_boss_intro() -> void:
+	_set_state("warning")
+	Game.stop_bgm()
+	Game.sfx("sfx_13_boss_warning", 0)
+	create_tween().tween_property(bg, "modulate", bg_base * Color(0.4, 0.4, 0.4), 0.6)
+	hud.edge_alarm(true)
 
 func _set_state(s: String) -> void:
 	state = s
@@ -278,6 +306,16 @@ func _update_bullets(d: float) -> void:
 		if not hit:
 			for e in enemies:
 				if not e.dead and b.position.distance_to(e.position) < e.radius + b.radius:
+					if b.pierce:
+						# 貫穿雷射：每個敵人只打一次，繼續往前飛
+						var id: int = e.get_instance_id()
+						if b.hits.has(id):
+							continue
+						b.hits[id] = true
+						_spark(b.position)
+						if e.damage(b.dmg):
+							_enemy_killed(e)
+						continue
 					hit = true
 					_spark(b.position)
 					if e.damage(b.dmg):
@@ -372,13 +410,15 @@ func on_boss_rage() -> void:
 
 # ---------- 玩家 ----------
 func _player_hit() -> void:
-	if Game.autotest > 0:
+	if Game.autotest > 0 and not Game.autotest_die:
 		player.invuln = 1.0
 		return
 	player.hp -= 1
 	hp_lost += 1
 	player.invuln = 1.8
-	player.power = maxi(1, player.power - 1)
+	if player.power > 1:
+		player.power -= 1
+		hud.pow_popup(false)
 	shake = 14.0
 	hud.flash_red()
 	hud.set_expr("shocked", 1.4)
@@ -387,41 +427,115 @@ func _player_hit() -> void:
 		player.alive = false
 		player.visible = false
 		explode(player.position, 3.0, "sfx_09_explosion_boss")
+		death_prev = state
 		_set_state("dead")
 		Game.stop_bgm()
 		get_tree().create_timer(1.6).timeout.connect(func(): _finish(false))
 	hud.refresh()
 
-func use_bomb() -> void:
-	if player.bombs <= 0 or not player.alive or state in ["clear", "dead", "intro"]:
+func use_ult() -> void:
+	if state in ["clear", "dead", "intro"]:
 		return
-	player.bombs -= 1
-	player.invuln = maxf(player.invuln, 1.2)
+	if player.use_ult():
+		hud.ult_cutin()
+		hud.refresh()
+
+# SF-01 MEGA STAR NOVA：電漿核彈飛到畫面中央引爆
+func ult_nova(from: Vector2) -> void:
+	player.invuln = maxf(player.invuln, 1.6)
+	var center := Vector2(360, Game.H * 0.38)
+	var orb := Sprite2D.new()
+	orb.texture = Game.tex("spark")
+	orb.modulate = Color(0.6, 0.85, 1.0)
+	orb.position = from
+	orb.scale = Vector2(1.5, 1.5)
+	lay_fx.add_child(orb)
+	Game.sfx("sfx_03_missile_launch", -2)
+	var tw := create_tween()
+	tw.tween_property(orb, "position", center, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(orb, "scale", Vector2(3.5, 3.5), 0.45)
+	tw.tween_callback(func():
+		orb.queue_free()
+		_nova_blast(center))
+
+func _nova_blast(center: Vector2) -> void:
 	Game.sfx("sfx_04_mega_bomb", 0)
 	hud.flash_white()
-	shake = 20.0
-	var w := Sprite2D.new()
-	w.texture = Game.tex("vfx_mega_bomb_shockwave")
-	w.position = player.position
-	w.scale = Vector2(0.5, 0.5)
-	lay_fx.add_child(w)
-	var tw := create_tween().set_parallel()
-	tw.tween_property(w, "scale", Vector2(7, 7), 0.6)
-	tw.tween_property(w, "modulate:a", 0.0, 0.6)
-	tw.chain().tween_callback(w.queue_free)
+	shake = 22.0
+	for k in 3:
+		var r := Sprite2D.new()
+		r.texture = Game.tex("ring" if k > 0 else "vfx_mega_bomb_shockwave")
+		r.modulate = [Color(1, 1, 1), Color(1, 0.85, 0.3), Color(0.5, 0.8, 1.0)][k]
+		r.position = center
+		r.scale = Vector2(0.3, 0.3)
+		lay_fx.add_child(r)
+		var tw := create_tween().set_parallel()
+		tw.tween_property(r, "scale", Vector2(7, 7) if k == 0 else Vector2(6.5 + k, 6.5 + k), 0.6 + k * 0.15)
+		tw.tween_property(r, "modulate:a", 0.0, 0.6 + k * 0.15)
+		tw.chain().tween_callback(r.queue_free)
+	clear_enemy_bullets(10)
+	damage_all(30.0 + L * 4.0, 0.08)
+
+func clear_enemy_bullets(score_each: int) -> void:
 	for b in ebullets:
-		score += 10
+		score += score_each
 		b.queue_free()
 	ebullets.clear()
+	hud.refresh()
+
+func damage_all(dmg: float, boss_frac: float) -> void:
 	for e in enemies:
-		if not e.dead and e.position.y > -40 and e.damage(30.0 + L * 4.0):
+		if not e.dead and e.position.y > -40 and e.damage(dmg):
 			_enemy_killed(e)
 	if boss and state == "boss":
-		if boss.damage(boss.max_hp * 0.07):
+		if boss.damage(boss.max_hp * boss_frac):
 			_boss_killed()
 		else:
 			hud.set_boss_hp(boss.hp / boss.max_hp)
 	hud.refresh()
+
+# SF-02 OVERDRIVE 的貫穿光束：每秒持續傷害
+func beam_damage(x: float, half_w: float, y_max: float, d: float) -> void:
+	for e in enemies:
+		if not e.dead and e.position.y < y_max and absf(e.position.x - x) < half_w + e.radius:
+			if e.damage(70.0 * d):
+				_enemy_killed(e)
+	for i in range(ebullets.size() - 1, -1, -1):
+		var b = ebullets[i]
+		if b.position.y < y_max and absf(b.position.x - x) < half_w:
+			b.queue_free()
+			ebullets.remove_at(i)
+	if boss and state == "boss" and absf(boss.position.x - x) < boss.half_w:
+		if boss.damage(boss.max_hp * 0.018 * d):
+			_boss_killed()
+		else:
+			hud.set_boss_hp(boss.hp / boss.max_hp)
+
+# SF-04 星陣：範圍內敵彈化為星光分數
+func convert_bullets(pos: Vector2, r: float) -> void:
+	for i in range(ebullets.size() - 1, -1, -1):
+		var b = ebullets[i]
+		if b.position.distance_to(pos) < r:
+			score += 20
+			_spark(b.position)
+			b.queue_free()
+			ebullets.remove_at(i)
+
+func nearest_target(pos: Vector2):
+	var best = null
+	var bd := 1e9
+	for e in enemies:
+		if e.dead or e.position.y < -20:
+			continue
+		var dd := pos.distance_squared_to(e.position)
+		if dd < bd:
+			bd = dd
+			best = e
+	if boss and state == "boss" and not boss.entering:
+		var db := pos.distance_squared_to(boss.position) * 0.8
+		if db < bd:
+			best = boss
+	return best
 
 func use_shield() -> void:
 	if state in ["clear", "dead"]:
@@ -433,6 +547,8 @@ func use_shield() -> void:
 func drop(kind: String, pos: Vector2) -> void:
 	var p = PickupScript.new()
 	p.setup(kind, pos + Vector2(rng.randf_range(-30, 30), rng.randf_range(-20, 20)))
+	if magnet_all:
+		p.magnet_range = 2000.0
 	lay_pick.add_child(p)
 	pickups.append(p)
 
@@ -440,7 +556,7 @@ func _update_pickups(d: float) -> void:
 	var magnet: bool = state in ["boss_dying", "clear"]
 	for i in range(pickups.size() - 1, -1, -1):
 		var p = pickups[i]
-		p.tick(d, player.position, magnet or p.kind == "coin")
+		p.tick(d, player.position, magnet or magnet_all or p.kind == "coin")
 		if player.alive and p.position.distance_to(player.position) < 56.0:
 			_collect(p.kind)
 			p.dead = true
@@ -453,7 +569,7 @@ func _collect(kind: String) -> void:
 		"pow":
 			if player.power < 5:
 				player.power += 1
-				hud.show_center("POWER UP!" if player.power < 5 else "MAX POWER!", 0.6, 40)
+				hud.pow_popup(true)
 			else:
 				score += 1000
 			hud.set_expr("smiling", 1.0)
@@ -521,11 +637,25 @@ func _spark(pos: Vector2) -> void:
 	tw.chain().tween_callback(s.queue_free)
 
 # ---------- 結算 ----------
+func _commit() -> void:
+	Game.coins += coins_run - coins_committed
+	coins_committed = coins_run
+	Game.high_score = maxi(Game.high_score, score)
+	Game.save()
+
+func progress_pct() -> int:
+	if boss:
+		return 80 + int(20.0 * (1.0 - boss.hp / boss.max_hp))
+	if state == "warning":
+		return 80
+	return int(80.0 * ev_i / maxf(1, events.size()))
+
 func _finish(win: bool) -> void:
 	if state == "clear" or (state == "dead" and win):
 		return
 	_set_state("clear" if win else "dead")
 	var stars := 3 if hp_lost <= 1 else (2 if hp_lost <= 3 else 1)
+	var kill_pct := int(100.0 * kills / maxf(1, spawned))
 	if win:
 		score += player.hp * 2000
 		Game.play_bgm("bgm_06_victory_jingle", false)
@@ -533,18 +663,35 @@ func _finish(win: bool) -> void:
 		Game.stars[str(stage_index)] = maxi(int(Game.stars.get(str(stage_index), 0)), stars)
 	else:
 		Game.play_bgm("bgm_07_gameover_jingle", false)
-	Game.coins += coins_run
-	Game.high_score = maxi(Game.high_score, score)
-	Game.save()
+	_commit()
 	hud.refresh()
-	hud.show_result(win, {
-		"score": score, "time": play_time, "stars": stars,
-		"kill_pct": int(100.0 * kills / maxf(1, spawned)), "coins": coins_run,
-	})
+	var rank := "C"
+	if stars == 3 and kill_pct >= 80 and continues == 0: rank = "S"
+	elif stars == 3 or (stars == 2 and kill_pct >= 70): rank = "A"
+	elif stars == 2: rank = "B"
+	var stats := {"score": score, "time": play_time, "stars": stars, "kill_pct": kill_pct,
+		"coins": coins_run, "rank": rank, "progress": progress_pct()}
+	if win:
+		hud.show_clear(stats)
+	else:
+		hud.show_failed(stats)
 	if Game.autotest > 0:
-		get_tree().create_timer(1.5, true, false, true).timeout.connect(func():
+		get_tree().create_timer(2.5, true, false, true).timeout.connect(func():
 			await _shot("5_result")
 			get_tree().quit())
+
+# CONTINUE：原地復活、滿血
+func continue_game() -> void:
+	continues += 1
+	player.alive = true
+	player.visible = true
+	player.hp = player.max_hp
+	player.invuln = 3.0
+	player.ults = maxi(player.ults, 1)
+	clear_enemy_bullets(0)
+	_set_state(death_prev)
+	Game.play_bgm("bgm_05_boss_battle" if boss else ("bgm_03_stage_01_05" if stage_index < 5 else "bgm_04_stage_06_10"))
+	hud.refresh()
 
 # ---------- 觸控 / 鍵盤 ----------
 func _unhandled_input(ev: InputEvent) -> void:
@@ -553,7 +700,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 		player.clamp_pos()
 	elif ev is InputEventKey and ev.pressed and not ev.echo:
 		match ev.physical_keycode:
-			KEY_X, KEY_J: use_bomb()
+			KEY_X, KEY_J: use_ult()
 			KEY_C, KEY_K: use_shield()
 			KEY_P, KEY_ESCAPE: hud.set_paused(not get_tree().paused)
 
@@ -567,9 +714,16 @@ func _autopilot(d: float) -> void:
 	player.position.x = move_toward(player.position.x, tx, 400.0 * d)
 	if state != "intro":
 		player.position.y = move_toward(player.position.y, Game.H - 280.0, 300.0 * d)
+	if Game.autotest_die:
+		player.position = player.position.move_toward(Vector2(360, 600), 300.0 * d)
+	if player.can_ult() and ((state == "boss" and state_t > 4.0) or (state == "play" and wave_t > 20.0 and enemies.size() >= 5)):
+		use_ult()
+		if not shots_taken.has("ult"):
+			shots_taken["ult"] = true
+			get_tree().create_timer(1.2, false).timeout.connect(func(): _shot("ult"))
 	var marks := {"1_waves": state == "play" and wave_t > 6.0,
 		"2_mid": state == "play" and _miniboss_alive() and wave_t > 36.0,
-		"3_warning": state == "warning" and state_t > 1.0,
+		"3_warning": state == "warning" and state_t > 1.6,
 		"4_boss": state == "boss" and state_t > 7.0}
 	for k in marks:
 		if marks[k] and not shots_taken.has(k):

@@ -14,9 +14,57 @@ const STAGES := [
 	{"name": "VOID THRONE CORE", "bg": "bg_stage_10_void_throne_core", "boss": "boss_10_emperor_omega", "boss_name": "EMPEROR OMEGA"},
 ]
 
+
+# ---------- 駕駛員（v3） ----------
+const PILOTS := {
+	"eric": {"name": "ERIC", "call": "BLUE COMET", "expr": "eric_expr_", "cockpit": "eric_cockpit",
+		"passive": "HOT-BLOODED ASSAULT", "desc": "Main gun damage +10%"},
+	"ariel": {"name": "ARIEL", "call": "STELLA VALKYRIE", "expr": "ariel_expr_", "cockpit": "ariel_cockpit",
+		"passive": "STARLIGHT RESONANCE", "desc": "Wingman fire rate +15%\nUltimate recharge -10%"},
+}
+
+# ---------- 四大主力戰機（v3） ----------
+# stats：POWER / SPEED / ARMOR（1~5 格）
+const SHIPS := {
+	"sf01": {"name": "SF-01 BLUE COMET", "role": "BALANCED ALL-ROUNDER", "tex": "ship_sf01", "flip": true,
+		"hp": 5, "speed": 560.0, "stats": [3, 3, 3], "wing": "wingman", "card": "ult_01_mega_star_nova",
+		"weapon": "Twin blue plasma cannon. Lv.4+ adds micro homing missiles, Lv.5 fires 7 gold-blue beams.",
+		"ult": "MEGA STAR NOVA", "ult_short": "STAR NOVA", "ult_icon": "icon_starlight_nova",
+		"ult_desc": "A giant plasma nuke detonates mid-screen. 360 shockwave clears every enemy bullet."},
+	"sf02": {"name": "SF-02 CRIMSON PHOENIX", "role": "HYPER-SPEED PIERCING LASER", "tex": "ship_sf02", "flip": false,
+		"hp": 4, "speed": 650.0, "stats": [4, 5, 2], "wing": "wingman", "card": "ult_02_crimson_phoenix_overdrive",
+		"weapon": "Twin crimson rail lasers. Extremely fast fire that pierces straight through enemies.",
+		"ult": "PHOENIX OVERDRIVE", "ult_short": "OVERDRIVE", "ult_icon": "icon_mega_bomb",
+		"ult_desc": "4 sec invincible. Phoenix wings ignite and twin hyper-rail beams melt everything ahead."},
+	"sf03": {"name": "SF-03 EMERALD TITAN", "role": "HEAVY ARMOR & MISSILE FORTRESS", "tex": "ship_sf03", "flip": false,
+		"hp": 6, "speed": 470.0, "stats": [5, 2, 5], "wing": "wingman", "card": "ult_03_titan_missile_barrage",
+		"weapon": "Wide emerald plasma scatter plus shoulder pods of red-head homing missiles.",
+		"ult": "TITAN MISSILE BARRAGE", "ult_short": "BARRAGE", "ult_icon": "icon_mega_bomb",
+		"ult_desc": "Hex fortress shield deploys while 24 homing micro-missiles saturate the screen."},
+	"sf04": {"name": "SF-04 STELLA VALKYRIE", "role": "HIGH-MOBILITY PRISM & FUNNELS", "tex": "ship_sf04", "flip": false,
+		"hp": 5, "speed": 620.0, "stats": [3, 4, 3], "wing": "prism_drone", "card": "ult_04_stella_prism_constellation",
+		"weapon": "Ice-blue prism beams. From Lv.3, auto-homing star shards join the attack.",
+		"ult": "STELLA PRISM CONSTELLATION", "ult_short": "CONSTELLATION", "ult_icon": "icon_starlight_nova",
+		"ult_desc": "6 crescent funnels form a star. Prism lasers shred enemies and turn bullets into score."},
+}
+
+# ---------- 出擊前購買（每次出擊扣款） ----------
+const SHOP := {
+	"pow2": {"name": "START POW Lv.2", "cost": 150},
+	"pow3": {"name": "START POW Lv.3", "cost": 400},
+	"shield": {"name": "EXTRA SHIELD +1", "cost": 120},
+	"ult": {"name": "EXTRA ULTIMATE +1", "cost": 250},
+	"magnet": {"name": "ITEM MAGNET", "cost": 80},
+}
+
+var pilot := "eric"
+var ship := "sf01"
+var sortie := {}           # 本次出擊買的東西：{"pow": 1~3, "shield": bool, "ult": bool, "magnet": bool}
+
 const SAVE_PATH := "user://save.cfg"
 
 var H := 1280.0             # 實際畫面高度（寬固定 720，高依手機比例延伸）
+var autotest_die := false
 var autotest := 0          # >0 = 自動測試（自動駕駛＋截圖）
 var bgm_on := true
 var sfx_on := true
@@ -60,6 +108,23 @@ func tex(name: String) -> Texture2D:
 	if not _tex_cache.has(name):
 		_tex_cache[name] = load("res://assets/sprites/%s.png" % name)
 	return _tex_cache[name]
+
+func card_tex(name: String) -> Texture2D:
+	return load("res://assets/cards/%s.jpg" % name)
+
+func pilot_def() -> Dictionary:
+	return PILOTS[pilot]
+
+func ship_def() -> Dictionary:
+	return SHIPS[ship]
+
+func sortie_cost(so: Dictionary) -> int:
+	var c := 0
+	if int(so.get("pow", 1)) == 2: c += SHOP.pow2.cost
+	if int(so.get("pow", 1)) == 3: c += SHOP.pow3.cost
+	for k in ["shield", "ult", "magnet"]:
+		if so.get(k, false): c += SHOP[k].cost
+	return c
 
 func bg_tex(name: String) -> Texture2D:
 	return load("res://assets/bg/%s.jpg" % name)
@@ -115,6 +180,10 @@ func load_save() -> void:
 	stars = c.get_value("p", "stars", {})
 	bgm_on = c.get_value("p", "bgm_on", true)
 	sfx_on = c.get_value("p", "sfx_on", true)
+	pilot = c.get_value("p", "pilot", "eric")
+	ship = c.get_value("p", "ship", "sf01")
+	if not PILOTS.has(pilot): pilot = "eric"
+	if not SHIPS.has(ship): ship = "sf01"
 
 func save() -> void:
 	if autotest > 0:
@@ -126,6 +195,8 @@ func save() -> void:
 	c.set_value("p", "stars", stars)
 	c.set_value("p", "bgm_on", bgm_on)
 	c.set_value("p", "sfx_on", sfx_on)
+	c.set_value("p", "pilot", pilot)
+	c.set_value("p", "ship", ship)
 	c.save(SAVE_PATH)
 
 # ---------- UI 小工具 ----------

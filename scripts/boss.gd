@@ -2,7 +2,7 @@ extends Sprite2D
 ## 頭目：共用 4 種彈幕模組（扇形瞄準 / 環形 / 螺旋 / 彈雨），依關卡等級加強
 ## 血量剩 50% 進入狂暴：射速加快、彈數增加
 
-const NO_FLIP := ["boss_08_phantom_eye", "boss_10_emperor_omega"]
+# 10 隻魔王一律照設計總表的原圖方向，不翻轉（v3 修正：之前翻轉造成第 4 關等魔王顛倒）
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
 
 var stage
@@ -19,6 +19,7 @@ var shot_t := 0.0
 var spiral_a := 0.0
 var rage := false
 var half_w := 200.0
+var aura: Sprite2D
 
 func setup(st, texname: String) -> void:
 	stage = st
@@ -26,7 +27,13 @@ func setup(st, texname: String) -> void:
 	var target_w := 400.0
 	var sc := minf(target_w / texture.get_width(), 420.0 / texture.get_height())
 	scale = Vector2(sc, sc)
-	flip_v = not NO_FLIP.has(texname)
+	flip_v = false
+	aura = Sprite2D.new()
+	aura.texture = Game.tex("spark")
+	aura.modulate = Color(0.6, 0.2, 1.0, 0.9)
+	aura.scale = Vector2(8, 8) / sc
+	aura.show_behind_parent = true
+	add_child(aura)
 	half_w = texture.get_width() * sc / 2.0
 	radius = minf(texture.get_width(), texture.get_height()) * sc * 0.36
 	max_hp = 1000.0 + stage.L * 320.0
@@ -43,8 +50,12 @@ func tick(d: float) -> void:
 		self_modulate = Color(1, 1, 1).lerp(Color(1.6, 1.6, 1.6), flash)
 	if rage:
 		self_modulate = self_modulate * Color(1.0, 0.75 + 0.25 * sin(t * 10.0), 0.75 + 0.25 * sin(t * 10.0))
+	if aura:
+		var base := 1.0 if entering else 0.4
+		aura.modulate.a = base * (0.75 + 0.25 * sin(t * 6.0))
+		aura.scale = Vector2.ONE * (8.0 + sin(t * 3.0)) / scale.x
 	if entering:
-		position.y = lerpf(position.y, 260.0, 1.2 * d)
+		position.y = lerpf(position.y, 260.0, 1.1 * d)
 		if position.y > 250.0:
 			entering = false
 			t = 0.0

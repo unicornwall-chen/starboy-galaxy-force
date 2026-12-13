@@ -1,25 +1,37 @@
 extends CanvasLayer
-## 戰鬥 HUD、暫停、頭目警告、過關／失敗面板
+## 戰鬥 HUD（v3：3D 立體血量條／武器等級條、POW 升降級特效、魔王降臨演出、誇張結算）
 
 var stage
 var root: Control
 var score_l: Label
 var hi_l: Label
-var pow_l: Label
-var hp_segs: Array = []
-var bomb_b: TextureButton
-var bomb_l: Label
+var hp_box: Control
+var hp_clip: Control
+var hp_low: TextureRect
+var pow_box: Control
+var pow_clip: Control
+var pow_lv: Label
+var ult_b: TextureButton
+var ult_l: Label
+var ult_name: Label
+var ult_bar: ColorRect
 var shield_b: TextureButton
 var shield_l: Label
 var portrait: TextureRect
 var expr_t := 0.0
 var boss_box: Control
-var boss_bar: ColorRect
+var boss_bar: TextureRect
 var boss_name_l: Label
 var red: ColorRect
 var white: ColorRect
+var edges: Array = []
+var edge_tw: Tween
 var pause_panel: Control
 var center_l: Label
+var _low_t := 0.0
+
+const HP_W := 300.0
+const POW_W := 250.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -30,71 +42,158 @@ func _ready() -> void:
 
 	red = _rect(Color(1, 0, 0, 0), Vector2(720, Game.H), Vector2.ZERO)
 	white = _rect(Color(1, 1, 1, 0), Vector2(720, Game.H), Vector2.ZERO)
+	for e in [[Vector2(0, 0), Vector2(26, Game.H)], [Vector2(694, 0), Vector2(26, Game.H)],
+			[Vector2(0, 0), Vector2(720, 18)], [Vector2(0, Game.H - 18), Vector2(720, 18)]]:
+		var r := _rect(Color(1, 0.05, 0.05, 0), e[1], e[0])
+		edges.append(r)
 
-	var top := _rect(Color(0.02, 0.06, 0.16, 0.55), Vector2(720, 112), Vector2.ZERO)
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	score_l = Game.label("SCORE 0", 32, Color.WHITE)
-	score_l.position = Vector2(20, 8)
+	# ----- 分數面板（左上，斜切金屬框） -----
+	var sp := Panel.new()
+	sp.position = Vector2(8, 8)
+	sp.size = Vector2(300, 84)
+	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.1, 0.18, 0.82)
+	sb.border_color = Color(0.55, 0.62, 0.7)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(10)
+	sb.skew = Vector2(0.18, 0)
+	sb.shadow_color = Color(0, 0, 0, 0.5)
+	sb.shadow_size = 5
+	sp.add_theme_stylebox_override("panel", sb)
+	root.add_child(sp)
+	score_l = Game.label("SCORE 0", 30, Color.WHITE)
+	score_l.position = Vector2(24, 10)
 	root.add_child(score_l)
-	hi_l = Game.label("HI %d" % Game.high_score, 20, Color(1, 0.85, 0.4), 4)
-	hi_l.position = Vector2(22, 50)
+	hi_l = Game.label("HI %d" % Game.high_score, 20, Color(0.75, 0.85, 1.0), 4)
+	hi_l.position = Vector2(26, 54)
 	root.add_child(hi_l)
-	pow_l = Game.label("POW Lv.1", 22, Color(1, 0.75, 0.3), 4)
-	pow_l.position = Vector2(22, 76)
-	root.add_child(pow_l)
-	for i in 5:
-		var s := _rect(Color(0.2, 1, 0.5), Vector2(38, 16), Vector2(380 + i * 44, 30))
-		hp_segs.append(s)
-	var hpl := Game.label("HP", 20, Color(0.6, 1, 0.7), 4)
-	hpl.position = Vector2(342, 24)
-	root.add_child(hpl)
-	var pb := Game.icon_button("ui_icon_pause", 76)
-	pb.position = Vector2(630, 18)
+
+	# ----- 3D 血量條 -----
+	hp_box = Control.new()
+	hp_box.position = Vector2(318, 6)
+	hp_box.size = Vector2(HP_W, HP_W * 234.0 / 915.0)
+	hp_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hp_box)
+	hp_box.add_child(_tex("hud_hp_empty", hp_box.size))
+	hp_clip = Control.new()
+	hp_clip.clip_contents = true
+	hp_clip.size = hp_box.size
+	hp_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_box.add_child(hp_clip)
+	hp_clip.add_child(_tex("hud_hp_full", hp_box.size))
+	hp_low = _tex("hud_hp_low", Vector2(HP_W, HP_W * 160.0 / 605.0))
+	hp_low.position = Vector2(318, 4)
+	hp_low.visible = false
+	root.add_child(hp_low)
+
+	var pb := Game.icon_button("ui_icon_pause", 72)
+	pb.position = Vector2(638, 12)
 	pb.pressed.connect(func(): set_paused(true))
 	root.add_child(pb)
 
+	# ----- 3D 武器等級條 -----
+	pow_box = Control.new()
+	pow_box.position = Vector2(8, 98)
+	pow_box.size = Vector2(POW_W, POW_W * 250.0 / 891.0)
+	pow_box.pivot_offset = pow_box.size / 2
+	pow_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(pow_box)
+	pow_box.add_child(_tex("hud_pow_empty", pow_box.size))
+	pow_clip = Control.new()
+	pow_clip.clip_contents = true
+	pow_clip.size = pow_box.size
+	pow_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pow_box.add_child(pow_clip)
+	pow_clip.add_child(_tex("hud_pow_full", pow_box.size))
+	var bc := Vector2(126.0 / 891.0 * POW_W, 124.0 / 250.0 * pow_box.size.y)
+	var pl1 := Game.label("POW", 13, Color(1, 0.92, 0.6), 4)
+	pl1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pl1.size = Vector2(70, 18)
+	pl1.position = bc - Vector2(35, 22)
+	pow_box.add_child(pl1)
+	pow_lv = Game.label("Lv.1", 20, Color(1, 0.95, 0.75), 5)
+	pow_lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pow_lv.size = Vector2(70, 26)
+	pow_lv.position = bc - Vector2(35, 6)
+	pow_box.add_child(pow_lv)
+
+	# ----- 頭目血條 -----
 	boss_box = Control.new()
-	boss_box.position = Vector2(60, 124)
+	boss_box.position = Vector2(40, 178)
+	boss_box.size = Vector2(640, 64)
+	boss_box.pivot_offset = Vector2(320, 40)
 	boss_box.visible = false
 	boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(boss_box)
-	var bb := ColorRect.new()
-	bb.color = Color(0.1, 0.02, 0.05, 0.8)
-	bb.size = Vector2(600, 22)
-	bb.position = Vector2(0, 30)
-	boss_box.add_child(bb)
-	boss_bar = ColorRect.new()
-	boss_bar.color = Color(1, 0.25, 0.3)
-	boss_bar.size = Vector2(596, 18)
-	boss_bar.position = Vector2(2, 32)
+	var frame := Panel.new()
+	frame.position = Vector2(0, 30)
+	frame.size = Vector2(640, 30)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0.12, 0.03, 0.06, 0.9)
+	fsb.border_color = Color(0.7, 0.72, 0.78)
+	fsb.set_border_width_all(3)
+	fsb.set_corner_radius_all(6)
+	fsb.skew = Vector2(0.25, 0)
+	frame.add_theme_stylebox_override("panel", fsb)
+	boss_box.add_child(frame)
+	boss_bar = TextureRect.new()
+	var gt := GradientTexture2D.new()
+	var gr := Gradient.new()
+	gr.set_color(0, Color(1.0, 0.55, 0.2))
+	gr.set_color(1, Color(0.85, 0.05, 0.25))
+	gt.gradient = gr
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(0, 1)
+	boss_bar.texture = gt
+	boss_bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	boss_bar.stretch_mode = TextureRect.STRETCH_SCALE
+	boss_bar.position = Vector2(8, 35)
+	boss_bar.size = Vector2(624, 20)
+	boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_box.add_child(boss_bar)
-	boss_name_l = Game.label("BOSS", 24, Color(1, 0.6, 0.6), 5)
+	boss_name_l = Game.label("BOSS", 24, Color(1, 0.7, 0.6), 6)
+	boss_name_l.position = Vector2(6, 0)
 	boss_box.add_child(boss_name_l)
 
-	portrait = TextureRect.new()
-	portrait.texture = Game.tex("eric_expr_determined")
-	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	portrait.size = Vector2(112, 108)
-	portrait.position = Vector2(12, Game.H - 120)
-	portrait.modulate = Color(1, 1, 1, 0.85)
-	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# ----- 下方：駕駛員、絕招、護盾 -----
+	portrait = _tex(Game.pilot_def().expr + "determined", Vector2(116, 112))
+	portrait.position = Vector2(10, Game.H - 158)
+	portrait.modulate = Color(1, 1, 1, 0.92)
 	root.add_child(portrait)
+	var pn := Game.label("PILOT: " + Game.pilot_def().name, 17, Color(0.7, 0.9, 1.0), 4)
+	pn.position = Vector2(14, Game.H - 42)
+	root.add_child(pn)
 
-	bomb_b = Game.icon_button("icon_mega_bomb", 112)
-	bomb_b.position = Vector2(470, Game.H - 130)
-	bomb_b.pressed.connect(func(): stage.use_bomb())
-	root.add_child(bomb_b)
-	bomb_l = Game.label("x2", 26, Color.WHITE)
-	bomb_l.position = Vector2(548, Game.H - 54)
-	root.add_child(bomb_l)
-	shield_b = Game.icon_button("icon_shield", 112)
-	shield_b.position = Vector2(592, Game.H - 130)
+	var sd: Dictionary = Game.ship_def()
+	ult_b = Game.icon_button(sd.ult_icon, 108)
+	ult_b.position = Vector2(470, Game.H - 158)
+	ult_b.pressed.connect(func(): stage.use_ult())
+	root.add_child(ult_b)
+	ult_l = Game.label("x2", 26, Color.WHITE)
+	ult_l.position = Vector2(548, Game.H - 82)
+	root.add_child(ult_l)
+	ult_bar = _rect(Color(1, 0.8, 0.3), Vector2(0, 6), Vector2(484, Game.H - 46))
+	ult_name = Game.label(sd.ult_short, 15, Color(1, 0.85, 0.4), 4)
+	ult_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ult_name.size = Vector2(140, 20)
+	ult_name.position = Vector2(454, Game.H - 38)
+	root.add_child(ult_name)
+
+	var is4: bool = Game.ship == "sf04"
+	shield_b = Game.icon_button("icon_prism_barrier" if is4 else "icon_shield", 108)
+	shield_b.position = Vector2(594, Game.H - 158)
 	shield_b.pressed.connect(func(): stage.use_shield())
 	root.add_child(shield_b)
 	shield_l = Game.label("x1", 26, Color.WHITE)
-	shield_l.position = Vector2(670, Game.H - 54)
+	shield_l.position = Vector2(672, Game.H - 82)
 	root.add_child(shield_l)
+	var sn := Game.label("BARRIER" if is4 else "SHIELD", 15, Color(0.6, 0.9, 1.0), 4)
+	sn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sn.size = Vector2(120, 20)
+	sn.position = Vector2(588, Game.H - 38)
+	root.add_child(sn)
 
 	center_l = Game.label("", 52, Color(1, 0.9, 0.5), 10)
 	center_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -113,26 +212,51 @@ func _rect(c: Color, s: Vector2, p: Vector2) -> ColorRect:
 	root.add_child(r)
 	return r
 
+func _tex(name: String, s: Vector2) -> TextureRect:
+	var t := TextureRect.new()
+	t.texture = Game.tex(name)
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	t.size = s
+	t.pivot_offset = s / 2
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return t
+
 func _process(d: float) -> void:
 	if expr_t > 0.0:
 		expr_t -= d
 		if expr_t <= 0.0:
-			portrait.texture = Game.tex("eric_expr_determined")
+			portrait.texture = Game.tex(Game.pilot_def().expr + "determined")
+	if stage and stage.player:
+		var pl = stage.player
+		ult_bar.size.x = 0.0 if pl.ults >= pl.max_ults else 80.0 * pl.ult_charge
+		if hp_low.visible:
+			_low_t += d
+			hp_low.modulate.a = 0.6 + 0.4 * absf(sin(_low_t * 5.0))
 
 func refresh() -> void:
 	var pl = stage.player
 	score_l.text = "SCORE %d" % stage.score
-	pow_l.text = "POW Lv.%d%s" % [pl.power, " MAX" if pl.power >= 5 else ""]
-	for i in hp_segs.size():
-		var s: ColorRect = hp_segs[i]
-		s.color = (Color(1, 0.35, 0.3) if pl.hp <= 2 else Color(0.2, 1, 0.5)) if i < pl.hp else Color(0.2, 0.2, 0.3, 0.8)
-	bomb_l.text = "x%d" % pl.bombs
+	hi_l.text = "HI %d" % maxi(Game.high_score, stage.score)
+	# 血量：亮格依比例裁切；低血量切換警戒條
+	var x0 := 257.0 / 915.0 * HP_W
+	var x1 := 829.0 / 915.0 * HP_W
+	hp_clip.size.x = x0 + (x1 - x0) * clampf(float(pl.hp) / pl.max_hp, 0.0, 1.0)
+	var low: bool = pl.hp > 0 and float(pl.hp) / pl.max_hp <= 0.4
+	hp_low.visible = low
+	hp_box.visible = not low
+	# 武器等級
+	var p0 := 294.0 / 891.0 * POW_W
+	var p1 := 834.0 / 891.0 * POW_W
+	pow_clip.size.x = p0 + (p1 - p0) * pl.power / 5.0
+	pow_lv.text = "Lv.%d" % pl.power
+	ult_l.text = "x%d" % pl.ults
 	shield_l.text = "x%d" % pl.shields
-	bomb_b.modulate = Color.WHITE if pl.bombs > 0 else Color(0.4, 0.4, 0.4, 0.7)
+	ult_b.modulate.a = 1.0 if pl.can_ult() else 0.45
 	shield_b.modulate = Color.WHITE if pl.shields > 0 else Color(0.4, 0.4, 0.4, 0.7)
 
 func set_expr(name: String, dur := 1.2) -> void:
-	portrait.texture = Game.tex("eric_expr_" + name)
+	portrait.texture = Game.tex(Game.pilot_def().expr + name)
 	expr_t = dur
 
 func flash_red() -> void:
@@ -151,32 +275,151 @@ func show_center(text: String, dur := 1.6, size := 52) -> void:
 	tw.tween_interval(dur)
 	tw.tween_property(center_l, "modulate:a", 0.0, 0.4)
 
+# ---------- POW 升／降級特效 ----------
+func pow_popup(up: bool) -> void:
+	var pp: Vector2 = stage.player.position
+	var t := _tex("vfx_pow_up_text" if up else "vfx_pow_down_text", Vector2(150, 140))
+	t.position = pp + Vector2(-75, -230 if up else -200)
+	t.scale = Vector2(0.4, 0.4)
+	root.add_child(t)
+	var tw := create_tween()
+	tw.tween_property(t, "scale", Vector2(1.1, 1.1), 0.18).set_trans(Tween.TRANS_BACK)
+	tw.tween_property(t, "scale", Vector2.ONE, 0.1)
+	tw.parallel().tween_property(t, "position:y", t.position.y + (-60.0 if up else 50.0), 0.8)
+	tw.tween_property(t, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(t.queue_free)
+	# 機身光環（升級金藍／降級紅橘）
+	var ring := Sprite2D.new()
+	ring.texture = Game.tex("ring")
+	ring.modulate = Color(1, 0.85, 0.35) if up else Color(1, 0.25, 0.1)
+	ring.position = pp
+	ring.scale = Vector2(0.2, 0.2)
+	stage.lay_fx.add_child(ring)
+	var rt: Tween = stage.create_tween().set_parallel()
+	rt.tween_property(ring, "scale", Vector2(1.3, 1.3), 0.45)
+	rt.tween_property(ring, "modulate:a", 0.0, 0.45)
+	rt.chain().tween_callback(ring.queue_free)
+	# 等級條閃光
+	pow_box.modulate = Color(2, 2, 1.4) if up else Color(2, 0.4, 0.3)
+	pow_box.scale = Vector2(1.12, 1.12)
+	var gt := create_tween().set_parallel()
+	gt.tween_property(pow_box, "modulate", Color.WHITE, 0.5)
+	gt.tween_property(pow_box, "scale", Vector2.ONE, 0.3)
+	refresh()
+
+# ---------- 絕招發動：駕駛員插畫條 ----------
+func ult_cutin() -> void:
+	var band := Panel.new()
+	band.size = Vector2(760, 150)
+	band.position = Vector2(760, Game.H * 0.5 - 75)
+	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.05, 0.12, 0.85)
+	sb.border_color = Color(1, 0.8, 0.3)
+	sb.border_width_top = 4
+	sb.border_width_bottom = 4
+	sb.skew = Vector2(0.3, 0)
+	band.add_theme_stylebox_override("panel", sb)
+	root.add_child(band)
+	var face := _tex(Game.pilot_def().expr + "determined", Vector2(150, 144))
+	face.position = Vector2(60, 3)
+	band.add_child(face)
+	var nm := Game.label(Game.ship_def().ult, 30, Color(1, 0.88, 0.4), 8)
+	nm.position = Vector2(225, 40)
+	nm.size = Vector2(500, 50)
+	band.add_child(nm)
+	var sub := Game.label(Game.pilot_def().name + "  //  ULTIMATE", 18, Color(0.7, 0.9, 1), 4)
+	sub.position = Vector2(228, 88)
+	band.add_child(sub)
+	var tw := create_tween()
+	tw.tween_property(band, "position:x", -20.0, 0.18).set_trans(Tween.TRANS_QUAD)
+	tw.tween_interval(0.55)
+	tw.tween_property(band, "position:x", -800.0, 0.18)
+	tw.tween_callback(band.queue_free)
+
+# ---------- 頭目 ----------
 func show_boss_bar(name: String) -> void:
 	boss_name_l.text = name
 	boss_box.visible = true
+	boss_box.scale = Vector2(1.6, 1.6)
+	boss_box.modulate.a = 0.0
+	var tw := create_tween().set_parallel()
+	tw.tween_property(boss_box, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK)
+	tw.tween_property(boss_box, "modulate:a", 1.0, 0.15)
 
 func set_boss_hp(r: float) -> void:
-	boss_bar.size.x = 596.0 * clampf(r, 0.0, 1.0)
+	boss_bar.size.x = 624.0 * clampf(r, 0.0, 1.0)
 
 func hide_boss_bar() -> void:
 	boss_box.visible = false
 
-func show_warning() -> void:
-	var w := TextureRect.new()
-	w.texture = Game.tex("ui_boss_warning_banner")
-	w.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	w.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	w.size = Vector2(680, 128)
-	w.position = Vector2(760, Game.H * 0.4)
-	w.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(w)
+func edge_alarm(on: bool) -> void:
+	if edge_tw:
+		edge_tw.kill()
+	if on:
+		edge_tw = create_tween().set_loops()
+		for e in edges:
+			edge_tw.parallel().tween_property(e, "color:a", 0.75, 0.25)
+		edge_tw.chain().tween_interval(0.01)
+		for e in edges:
+			edge_tw.parallel().tween_property(e, "color:a", 0.15, 0.25)
+	else:
+		for e in edges:
+			create_tween().tween_property(e, "color:a", 0.0, 0.4)
+
+func boss_intro_banner(boss_name: String, stage_no: int) -> void:
+	var b := _tex("banner_boss_warning_incoming", Vector2(660, 371))
+	b.position = Vector2(30, Game.H * 0.3 - 185)
+	b.scale = Vector2(2.6, 2.6)
+	b.rotation = -0.3
+	b.modulate.a = 0.0
+	root.add_child(b)
+	var plate := Panel.new()
+	plate.size = Vector2(470, 84)
+	plate.position = Vector2(125, Game.H * 0.3 + 150)
+	plate.modulate.a = 0.0
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.25, 0.02, 0.04, 0.92)
+	sb.border_color = Color(0.85, 0.85, 0.9)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(8)
+	sb.skew = Vector2(0.22, 0)
+	plate.add_theme_stylebox_override("panel", sb)
+	root.add_child(plate)
+	var n := Game.label(boss_name, 32, Color(1, 0.85, 0.8), 6)
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	n.size = Vector2(470, 44)
+	n.position = Vector2(0, 6)
+	plate.add_child(n)
+	var s := Game.label("STAGE %02d  //  THREAT LEVEL: EXTREME" % stage_no, 16, Color(1, 0.55, 0.5), 4)
+	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	s.size = Vector2(470, 24)
+	s.position = Vector2(0, 50)
+	plate.add_child(s)
 	var tw := create_tween()
-	tw.tween_property(w, "position:x", 20.0, 0.35).set_trans(Tween.TRANS_BACK)
-	for i in 4:
-		tw.tween_property(w, "modulate:a", 0.3, 0.2)
-		tw.tween_property(w, "modulate:a", 1.0, 0.2)
-	tw.tween_property(w, "position:x", -760.0, 0.35)
-	tw.tween_callback(w.queue_free)
+	tw.tween_property(b, "modulate:a", 1.0, 0.08)
+	tw.parallel().tween_property(b, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK)
+	tw.parallel().tween_property(b, "rotation", -0.1, 0.25)
+	tw.tween_property(plate, "modulate:a", 1.0, 0.15)
+	tw.tween_interval(1.1)
+	tw.tween_property(b, "modulate:a", 0.0, 0.25)
+	tw.parallel().tween_property(b, "scale", Vector2(0.7, 0.7), 0.25)
+	tw.parallel().tween_property(plate, "modulate:a", 0.0, 0.25)
+	tw.tween_callback(func():
+		b.queue_free()
+		plate.queue_free())
+	# 側邊快閃：駕駛員驚慌插畫
+	var face := _tex(Game.pilot_def().expr + "shocked", Vector2(200, 194))
+	face.position = Vector2(-220, Game.H * 0.62)
+	root.add_child(face)
+	var ft := create_tween()
+	ft.tween_interval(0.2)
+	ft.tween_property(face, "position:x", 14.0, 0.15)
+	ft.tween_interval(0.8)
+	ft.tween_property(face, "position:x", -220.0, 0.15)
+	ft.tween_callback(face.queue_free)
+	set_expr("shocked", 2.5)
 
 # ---------- 暫停 ----------
 func _build_pause() -> void:
@@ -225,74 +468,272 @@ func set_paused(v: bool) -> void:
 	pause_panel.visible = v
 	stage.get_tree().paused = v
 
-# ---------- 結算 ----------
-func show_result(win: bool, stats: Dictionary) -> void:
+# ================= 結算：MISSION CLEAR! =================
+func _overlay(col: Color) -> Control:
 	var c := Control.new()
 	c.size = Vector2(720, Game.H)
 	root.add_child(c)
 	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.55)
+	dim.color = col
 	dim.size = Vector2(720, Game.H)
 	c.add_child(dim)
-	var p := Game.panel(620, 760)
-	p.position = Vector2(50, (Game.H - 760) / 2)
-	c.add_child(p)
-	var title := Game.label("STAGE CLEAR!" if win else "MISSION FAILED", 54, Color(1, 0.85, 0.3) if win else Color(1, 0.4, 0.4), 10)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.size = Vector2(620, 80)
-	title.position = Vector2(0, 26)
-	p.add_child(title)
-	if win:
-		var st := Game.label("*".repeat(stats.stars) + "-".repeat(3 - stats.stars), 60, Color(1, 0.85, 0.2), 8)
-		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		st.size = Vector2(620, 70)
-		st.position = Vector2(0, 100)
-		p.add_child(st)
-	var pic := TextureRect.new()
-	pic.texture = Game.tex("eric_expr_smiling" if win else "eric_expr_shocked")
-	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	pic.size = Vector2(200, 194)
-	pic.position = Vector2(30, 190)
-	p.add_child(pic)
-	var lines := [
-		["SCORE", "%d" % stats.score],
-		["TIME", "%02d:%02d" % [int(stats.time) / 60, int(stats.time) % 60]],
-		["ENEMIES", "%d%%" % stats.kill_pct],
-		["COINS", "+%d" % stats.coins],
-		["HI-SCORE", "%d" % Game.high_score],
-	]
+	return c
+
+func _stat_rows(parent: Control, lines: Array, y: float) -> void:
 	for i in lines.size():
 		var a := Game.label(lines[i][0], 26, Color(0.6, 0.85, 1.0), 4)
-		a.position = Vector2(260, 200 + i * 44)
-		p.add_child(a)
-		var b := Game.label(lines[i][1], 28, Color(1, 0.9, 0.5), 4)
+		a.position = Vector2(60, y + i * 44)
+		parent.add_child(a)
+		var b := Game.label(lines[i][1], 30, Color(1, 0.9, 0.5), 5)
 		b.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		b.size = Vector2(200, 40)
-		b.position = Vector2(390, 198 + i * 44)
-		p.add_child(b)
-	var y := 470
-	if win and stage.stage_index < Game.STAGES.size() - 1:
+		b.size = Vector2(260, 40)
+		b.position = Vector2(320, y - 2 + i * 44)
+		parent.add_child(b)
+
+func show_clear(st: Dictionary) -> void:
+	var c := _overlay(Color(0, 0, 0, 0.55))
+	var y0 := maxf(20.0, (Game.H - 1180.0) / 2.0)
+	_confetti(c)
+	_fireworks(c, 8)
+	var ban := _tex("banner_mission_clear", Vector2(640, 354))
+	ban.position = Vector2(40, y0)
+	ban.scale = Vector2(0.2, 0.2)
+	ban.rotation = -0.3
+	c.add_child(ban)
+	var bt := create_tween()
+	bt.tween_property(ban, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_BACK)
+	bt.parallel().tween_property(ban, "rotation", -0.08, 0.45)
+	# 3 顆立體星星
+	for i in 3:
+		var s := _tex("star_gold" if i < st.stars else "star_gray", Vector2(96, 96))
+		s.position = Vector2(200 + i * 112, y0 + 318)
+		s.scale = Vector2.ZERO
+		c.add_child(s)
+		var stw := create_tween()
+		stw.tween_interval(0.5 + i * 0.25)
+		stw.tween_callback(func(): Game.sfx("sfx_15_ui_upgrade", -6, 0.0))
+		stw.tween_property(s, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK)
+	var p := Game.panel(640, 440)
+	p.position = Vector2(40, y0 + 430)
+	c.add_child(p)
+	# ERIC 與 ARIEL 燦笑比讚＋評級徽章
+	var e1 := _tex("eric_expr_smiling", Vector2(150, 145))
+	e1.position = Vector2(24, 18)
+	p.add_child(e1)
+	var e2 := _tex("ariel_expr_smiling", Vector2(150, 145))
+	e2.position = Vector2(466, 18)
+	p.add_child(e2)
+	var rk := Panel.new()
+	rk.size = Vector2(150, 150)
+	rk.position = Vector2(245, 14)
+	var rsb := StyleBoxFlat.new()
+	rsb.bg_color = Color(0.35, 0.2, 0.02)
+	rsb.border_color = Color(1, 0.85, 0.3)
+	rsb.set_border_width_all(6)
+	rsb.set_corner_radius_all(75)
+	rsb.shadow_color = Color(1, 0.8, 0.2, 0.5)
+	rsb.shadow_size = 14
+	rk.add_theme_stylebox_override("panel", rsb)
+	p.add_child(rk)
+	var rl := Game.label("RANK", 20, Color(1, 0.9, 0.6), 4)
+	rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rl.size = Vector2(150, 26)
+	rl.position = Vector2(0, 14)
+	rk.add_child(rl)
+	var rv := Game.label(st.rank, 84, Color(1, 0.88, 0.25), 10)
+	rv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.size = Vector2(150, 100)
+	rv.position = Vector2(0, 30)
+	rk.add_child(rv)
+	_stat_rows(p, [
+		["SCORE", "%d" % st.score],
+		["TIME", "%02d:%02d" % [int(st.time) / 60, int(st.time) % 60]],
+		["ENEMIES", "%d%%" % st.kill_pct],
+		["COINS", "+%d" % st.coins],
+		["HI-SCORE", "%d" % Game.high_score],
+	], 190)
+	var by := y0 + 890
+	if stage.stage_index < Game.STAGES.size() - 1:
 		var nb := Game.button("NEXT STAGE", true, 460, 84, 34)
-		nb.position = Vector2(80, y)
-		nb.pressed.connect(func(): stage.main.goto_stage(stage.stage_index + 1))
-		p.add_child(nb)
-		y += 100
-	elif win:
-		var fin := Game.label("ALL STAGES CLEARED!", 32, Color(0.6, 1, 0.8), 6)
+		nb.position = Vector2(130, by)
+		nb.pressed.connect(func(): stage.main.goto_hangar(stage.stage_index + 1))
+		c.add_child(nb)
+	else:
+		var fin := Game.label("ALL STAGES CLEARED!", 34, Color(0.6, 1, 0.8), 6)
 		fin.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		fin.size = Vector2(620, 50)
-		fin.position = Vector2(0, y + 10)
-		p.add_child(fin)
-		y += 80
-	var rb := Game.button("RETRY", not win, 460, 76, 30)
-	rb.position = Vector2(80, y)
-	rb.pressed.connect(func(): stage.main.goto_stage(stage.stage_index))
-	p.add_child(rb)
-	var tb := Game.button("TITLE", false, 460, 76, 30)
-	tb.position = Vector2(80, y + 92)
-	tb.pressed.connect(func(): stage.main.goto_title())
-	p.add_child(tb)
-	p.scale = Vector2(0.6, 0.6)
+		fin.size = Vector2(720, 50)
+		fin.position = Vector2(0, by + 14)
+		c.add_child(fin)
+	_small_buttons(c, by + 100)
+	p.scale = Vector2(0.7, 0.7)
 	p.pivot_offset = p.size / 2
 	create_tween().tween_property(p, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK)
+
+func _small_buttons(c: Control, y: float) -> void:
+	var items := [["RETRY", func(): stage.main.goto_stage(stage.stage_index)],
+		["HANGAR", func(): stage.main.goto_hangar(stage.stage_index)],
+		["TITLE", func(): stage.main.goto_title()]]
+	for i in items.size():
+		var b := Game.button(items[i][0], false, 196, 70, 28)
+		b.position = Vector2(48 + i * 212, y)
+		b.pressed.connect(items[i][1])
+		c.add_child(b)
+
+func _confetti(c: Control) -> void:
+	var p := CPUParticles2D.new()
+	p.texture = Game.tex("confetti")
+	p.amount = 140
+	p.lifetime = 3.2
+	p.position = Vector2(360, -20)
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	p.emission_rect_extents = Vector2(380, 10)
+	p.direction = Vector2.DOWN
+	p.spread = 25.0
+	p.gravity = Vector2(0, 260)
+	p.initial_velocity_min = 80.0
+	p.initial_velocity_max = 240.0
+	p.angular_velocity_min = -360.0
+	p.angular_velocity_max = 360.0
+	p.angle_min = 0.0
+	p.angle_max = 360.0
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.2
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.25, 0.5, 0.75, 1.0])
+	g.colors = PackedColorArray([Color(1, 0.85, 0.2), Color(0.3, 0.8, 1), Color(1, 0.35, 0.6), Color(0.4, 1, 0.5), Color(1, 1, 1)])
+	p.color_initial_ramp = g
+	c.add_child(p)
+
+func _fireworks(c: Control, n: int) -> void:
+	for i in n:
+		var tw := create_tween()
+		tw.tween_interval(0.2 + i * 0.35)
+		tw.tween_callback(func():
+			var f := CPUParticles2D.new()
+			f.texture = Game.tex("spark")
+			f.position = Vector2(randf_range(80, 640), randf_range(80, Game.H * 0.45))
+			f.one_shot = true
+			f.explosiveness = 1.0
+			f.amount = 40
+			f.lifetime = 1.0
+			f.spread = 180.0
+			f.gravity = Vector2(0, 120)
+			f.initial_velocity_min = 120.0
+			f.initial_velocity_max = 320.0
+			f.scale_amount_min = 0.15
+			f.scale_amount_max = 0.35
+			f.color = Color.from_hsv(randf(), 0.6, 1.0)
+			f.emitting = true
+			c.add_child(f)
+			Game.sfx("sfx_08_explosion_small", -14, 0.1))
+
+# ================= 結算：MISSION FAILED! ＋ CONTINUE? =================
+func show_failed(st: Dictionary) -> void:
+	var c := _overlay(Color(0, 0, 0, 0.5))
+	var emer := ColorRect.new()
+	emer.color = Color(1, 0, 0, 0.12)
+	emer.size = Vector2(720, Game.H)
+	emer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.add_child(emer)
+	var et := emer.create_tween().set_loops()
+	et.tween_property(emer, "color:a", 0.32, 0.45)
+	et.tween_property(emer, "color:a", 0.08, 0.45)
+	stage.shake = 30.0
+	var y0 := maxf(20.0, (Game.H - 1120.0) / 2.0)
+	var ban := _tex("banner_mission_failed", Vector2(660, 371))
+	ban.position = Vector2(30, y0)
+	ban.scale = Vector2(2.4, 2.4)
+	ban.rotation = 0.25
+	ban.modulate.a = 0.0
+	c.add_child(ban)
+	var bt := create_tween()
+	bt.tween_property(ban, "modulate:a", 1.0, 0.06)
+	bt.parallel().tween_property(ban, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	bt.parallel().tween_property(ban, "rotation", 0.07, 0.22)
+	bt.tween_callback(func(): Game.sfx("sfx_09_explosion_boss", -4))
+	var p := Game.panel(640, 300)
+	p.position = Vector2(40, y0 + 380)
+	c.add_child(p)
+	var face := _tex(Game.pilot_def().expr + "shocked", Vector2(200, 194))
+	face.position = Vector2(20, 24)
+	p.add_child(face)
+	var pl := Game.label("STAGE PROGRESS", 22, Color(0.6, 0.85, 1.0), 4)
+	pl.position = Vector2(250, 26)
+	p.add_child(pl)
+	var pv := Game.label("%d%%" % st.progress, 56, Color(1, 0.5, 0.4), 8)
+	pv.position = Vector2(250, 52)
+	p.add_child(pv)
+	var bar_bg := ColorRect.new()
+	bar_bg.color = Color(0.15, 0.05, 0.08)
+	bar_bg.size = Vector2(350, 18)
+	bar_bg.position = Vector2(250, 130)
+	p.add_child(bar_bg)
+	var bar := ColorRect.new()
+	bar.color = Color(1, 0.4, 0.3)
+	bar.size = Vector2(350.0 * st.progress / 100.0, 18)
+	bar.position = Vector2(250, 130)
+	p.add_child(bar)
+	var sl := Game.label("SCORE  %d" % st.score, 26, Color(1, 0.9, 0.5), 5)
+	sl.position = Vector2(250, 164)
+	p.add_child(sl)
+	var cl := Game.label("COINS  +%d" % st.coins, 22, Color(1, 0.85, 0.4), 4)
+	cl.position = Vector2(250, 204)
+	p.add_child(cl)
+	var hl := Game.label("HI-SCORE  %d" % Game.high_score, 20, Color(0.7, 0.85, 1.0), 4)
+	hl.position = Vector2(250, 240)
+	p.add_child(hl)
+
+	# CONTINUE? 09 倒數
+	var box := Control.new()
+	box.position = Vector2(0, y0 + 710)
+	box.size = Vector2(720, 300)
+	c.add_child(box)
+	var cq := Game.label("CONTINUE?", 46, Color(1, 0.9, 0.4), 8)
+	cq.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cq.size = Vector2(720, 60)
+	box.add_child(cq)
+	var num := Game.label("09", 96, Color(1, 0.35, 0.3), 12)
+	num.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	num.size = Vector2(720, 110)
+	num.position = Vector2(0, 54)
+	num.pivot_offset = Vector2(360, 55)
+	box.add_child(num)
+	var yes := Game.button("CONTINUE", true, 300, 84, 32)
+	yes.position = Vector2(50, 180)
+	box.add_child(yes)
+	var no := Game.button("GIVE UP", false, 300, 84, 32)
+	no.position = Vector2(370, 180)
+	box.add_child(no)
+	var cd := {"n": 9, "done": false}
+	var timer := Timer.new()
+	timer.wait_time = 1.0
+	c.add_child(timer)
+	var give_up := func():
+		if cd.done:
+			return
+		cd.done = true
+		timer.stop()
+		box.queue_free()
+		var go := Game.label("GAME OVER", 52, Color(1, 0.4, 0.35), 10)
+		go.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		go.size = Vector2(720, 70)
+		go.position = Vector2(0, y0 + 720)
+		c.add_child(go)
+		_small_buttons(c, y0 + 820)
+	timer.timeout.connect(func():
+		cd.n -= 1
+		num.text = "%02d" % cd.n
+		num.scale = Vector2(1.4, 1.4)
+		create_tween().tween_property(num, "scale", Vector2.ONE, 0.2)
+		Game.sfx("sfx_14_ui_click", -2, 0.0)
+		if cd.n <= 0:
+			give_up.call())
+	timer.start()
+	yes.pressed.connect(func():
+		if cd.done:
+			return
+		cd.done = true
+		timer.stop()
+		c.queue_free()
+		stage.continue_game())
+	no.pressed.connect(give_up)
