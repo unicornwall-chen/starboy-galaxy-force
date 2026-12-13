@@ -21,6 +21,9 @@ var fire_cd := 0.0
 var shot_n := 0
 var alive := true
 var t := 0.0
+var bank := 0.0          # -1 左傾 ~ +1 右傾
+var last_x := 360.0
+const SHIP_SCALE := 0.56
 
 func _ready() -> void:
 	for side in [-1, 1]:
@@ -36,7 +39,7 @@ func _ready() -> void:
 		wings.append(w)
 	ship = Sprite2D.new()
 	ship.texture = Game.tex("player")
-	ship.scale = Vector2(0.56, 0.56)
+	ship.scale = Vector2(SHIP_SCALE, SHIP_SCALE)
 	ship.flip_v = true  # 原圖機鼻朝下，翻成朝上
 	add_child(ship)
 	core = Sprite2D.new()
@@ -62,7 +65,13 @@ func tick(d: float) -> void:
 	if Input.is_physical_key_pressed(KEY_DOWN) or Input.is_physical_key_pressed(KEY_S): mv.y += 1
 	position += mv.normalized() * SPEED * d
 	clamp_pos()
-	ship.rotation = lerpf(ship.rotation, mv.x * 0.12, 10.0 * d)
+	# 側傾：依實際水平速度（拖曳或鍵盤都算）讓機身壓扁＋斜切＋微旋轉
+	var vx := (position.x - last_x) / maxf(d, 0.001)
+	last_x = position.x
+	bank = lerpf(bank, clampf(vx / 650.0, -1.0, 1.0), 9.0 * d)
+	ship.scale.x = SHIP_SCALE * (1.0 - 0.22 * absf(bank))
+	ship.skew = bank * 0.22
+	ship.rotation = bank * 0.09
 
 	if invuln > 0.0:
 		invuln -= d
@@ -81,6 +90,7 @@ func tick(d: float) -> void:
 		var side: int = w.get_meta("side")
 		var target := Vector2(side * 78, 30 + sin(t * 3.0 + side) * 8.0)
 		w.position = w.position.lerp(target, 10.0 * d)
+		w.skew = bank * 0.2
 
 	fire_cd -= d
 	if fire_cd <= 0.0:
@@ -89,7 +99,7 @@ func tick(d: float) -> void:
 
 func clamp_pos() -> void:
 	position.x = clampf(position.x, 40, 680)
-	position.y = clampf(position.y, 140, 1210)
+	position.y = clampf(position.y, 140, Game.H - 70)
 
 func _shot(off: Vector2, ang_deg: float, dmg := 1.0, sc := 1.0) -> void:
 	var b = BulletScript.new()

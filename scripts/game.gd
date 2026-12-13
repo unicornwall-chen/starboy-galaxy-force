@@ -16,6 +16,7 @@ const STAGES := [
 
 const SAVE_PATH := "user://save.cfg"
 
+var H := 1280.0             # 實際畫面高度（寬固定 720，高依手機比例延伸）
 var autotest := 0          # >0 = 自動測試（自動駕駛＋截圖）
 var bgm_on := true
 var sfx_on := true
@@ -48,6 +49,11 @@ func _ready() -> void:
 	for i in range(1, 5):
 		explosion_frames.add_frame("boom", tex("vfx_explosion_0%d" % i))
 	load_save()
+	get_viewport().size_changed.connect(_update_h)
+	_update_h()
+
+func _update_h() -> void:
+	H = maxf(1280.0, get_viewport().get_visible_rect().size.y)
 
 # ---------- 資源 ----------
 func tex(name: String) -> Texture2D:

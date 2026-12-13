@@ -10,5 +10,5 @@ var dead := false
 func tick(d: float) -> void:
 	vel += accel * d
 	position += vel * d
-	if position.y < -60 or position.y > 1340 or position.x < -60 or position.x > 780:
+	if position.y < -60 or position.y > Game.H + 60 or position.x < -60 or position.x > 780:
 		dead = true

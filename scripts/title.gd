@@ -10,7 +10,7 @@ func _ready() -> void:
 
 	var bg := TextureRect.new()
 	bg.texture = Game.bg_tex("bg_stage_03_nebula_citadel")
-	bg.size = Vector2(720, 1280)
+	bg.size = Vector2(720, Game.H)
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	bg.modulate = Color(0.75, 0.75, 0.85)
@@ -33,8 +33,8 @@ func _ready() -> void:
 	eric.texture = Game.tex("eric_cockpit")
 	eric.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	eric.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	eric.size = Vector2(470, 455)
-	eric.position = Vector2(10, 300)
+	eric.size = Vector2(480, 465)
+	eric.position = Vector2(0, Game.H - 465)  # 人物放左下角
 	add_child(eric)
 
 	var ship := TextureRect.new()
@@ -42,49 +42,51 @@ func _ready() -> void:
 	ship.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ship.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	ship.size = Vector2(210, 236)
-	ship.position = Vector2(470, 260)
+	var btn_y := maxf(560.0, Game.H * 0.40)  # 選項放畫面中間
+	var ship_y := (210.0 + btn_y) / 2.0 - 128.0
+	ship.position = Vector2(255, ship_y)
 	ship.pivot_offset = ship.size / 2
 	ship.flip_v = true
-	ship.rotation = 0.35
+	ship.rotation = 0.0
 	add_child(ship)
 	var tw := create_tween().set_loops()
-	tw.tween_property(ship, "position:y", 230.0, 1.4).set_trans(Tween.TRANS_SINE)
-	tw.tween_property(ship, "position:y", 280.0, 1.4).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(ship, "position:y", ship_y - 22.0, 1.4).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(ship, "position:y", ship_y + 22.0, 1.4).set_trans(Tween.TRANS_SINE)
 
 	var start := Game.button("START MISSION", true, 480, 96, 40)
-	start.position = Vector2(120, 800)
+	start.position = Vector2(120, btn_y)
 	start.pressed.connect(func(): main.goto_stage(Game.unlocked - 1))
 	add_child(start)
 	var sel := Game.button("STAGES / CAMPAIGN", false, 480, 84, 32)
-	sel.position = Vector2(120, 920)
+	sel.position = Vector2(120, btn_y + 120)
 	sel.pressed.connect(func(): select_panel.visible = true)
 	add_child(sel)
 
 	hi_label = Game.label("HI-SCORE  %d      COINS  %d" % [Game.high_score, Game.coins], 26, Color(1, 0.85, 0.4))
 	hi_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hi_label.size = Vector2(720, 40)
-	hi_label.position = Vector2(0, 1035)
+	hi_label.position = Vector2(0, btn_y + 225)
 	add_child(hi_label)
 
 	var bgm_b := Game.icon_button("ui_icon_bgm", 80)
-	bgm_b.position = Vector2(250, 1100)
+	bgm_b.position = Vector2(500, Game.H - 190)
 	bgm_b.modulate = Color.WHITE if Game.bgm_on else Color(0.4, 0.4, 0.4)
 	bgm_b.pressed.connect(func():
 		Game.set_bgm_on(not Game.bgm_on)
 		bgm_b.modulate = Color.WHITE if Game.bgm_on else Color(0.4, 0.4, 0.4))
 	add_child(bgm_b)
 	var sfx_b := Game.icon_button("ui_icon_sfx", 80)
-	sfx_b.position = Vector2(390, 1100)
+	sfx_b.position = Vector2(610, Game.H - 190)
 	sfx_b.modulate = Color.WHITE if Game.sfx_on else Color(0.4, 0.4, 0.4)
 	sfx_b.pressed.connect(func():
 		Game.set_sfx_on(not Game.sfx_on)
 		sfx_b.modulate = Color.WHITE if Game.sfx_on else Color(0.4, 0.4, 0.4))
 	add_child(sfx_b)
 
-	var ver := Game.label("v0.1  PROTOTYPE", 18, Color(0.7, 0.75, 0.9), 4)
-	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ver.size = Vector2(720, 30)
-	ver.position = Vector2(0, 1225)
+	var ver := Game.label("v0.2  PROTOTYPE", 18, Color(0.7, 0.75, 0.9), 4)
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ver.size = Vector2(690, 30)
+	ver.position = Vector2(0, Game.H - 60)
 	add_child(ver)
 
 	_build_select()
@@ -92,15 +94,15 @@ func _ready() -> void:
 
 func _build_select() -> void:
 	select_panel = Control.new()
-	select_panel.size = Vector2(720, 1280)
+	select_panel.size = Vector2(720, Game.H)
 	select_panel.visible = false
 	add_child(select_panel)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
-	dim.size = Vector2(720, 1280)
+	dim.size = Vector2(720, Game.H)
 	select_panel.add_child(dim)
 	var p := Game.panel(640, 1020)
-	p.position = Vector2(40, 120)
+	p.position = Vector2(40, (Game.H - 1020) / 2)
 	select_panel.add_child(p)
 	var t := Game.label("GALACTIC CAMPAIGN", 40, Color(1, 0.85, 0.35))
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

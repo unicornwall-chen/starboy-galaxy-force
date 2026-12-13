@@ -146,4 +146,4 @@ func damage(v: float) -> bool:
 func offscreen() -> bool:
 	if not entered and t < 6.0:
 		return false
-	return position.y > 1380 or position.y < -320 or position.x < -260 or position.x > 980
+	return position.y > Game.H + 100 or position.y < -320 or position.x < -260 or position.x > 980

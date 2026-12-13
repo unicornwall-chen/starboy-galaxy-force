@@ -57,7 +57,7 @@ func _ready() -> void:
 	bg.centered = false
 	bg.region_enabled = true
 	bg.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
-	bg.region_rect = Rect2(0, 0, 720, 1280)
+	bg.region_rect = Rect2(0, 0, 720, Game.H)
 	bg.modulate = Color(0.55, 0.58, 0.68)
 	add_child(bg)
 	_add_starfield()
@@ -70,7 +70,7 @@ func _ready() -> void:
 	player = PlayerScript.new()
 	player.stage = self
 	player.power = mini(4, 1 + L / 2)
-	player.position = Vector2(360, 1450)
+	player.position = Vector2(360, Game.H + 170)
 	world.add_child(player)
 	lay_eb = Node2D.new(); world.add_child(lay_eb)
 	lay_fx = Node2D.new(); world.add_child(lay_fx)
@@ -84,7 +84,7 @@ func _ready() -> void:
 	_build_events()
 	Game.play_bgm("bgm_03_stage_01_05" if stage_index < 5 else "bgm_04_stage_06_10")
 	var tw := create_tween()
-	tw.tween_property(player, "position:y", 1060.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(player, "position:y", Game.H - 220.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if Game.autotest > 0:
 		Engine.time_scale = 2.0
 
@@ -182,7 +182,7 @@ func _physics_process(d: float) -> void:
 	if state in ["play", "warning", "boss", "boss_dying"]:
 		play_time += d
 	bg_off -= (90.0 if state != "boss" else 60.0) * d
-	bg.region_rect = Rect2(0, bg_off, 720, 1280)
+	bg.region_rect = Rect2(0, bg_off, 720, Game.H)
 
 	match state:
 		"intro":
@@ -566,7 +566,7 @@ func _autopilot(d: float) -> void:
 		tx = boss.position.x + sin(play_time * 2.0) * 60.0
 	player.position.x = move_toward(player.position.x, tx, 400.0 * d)
 	if state != "intro":
-		player.position.y = move_toward(player.position.y, 1000.0, 300.0 * d)
+		player.position.y = move_toward(player.position.y, Game.H - 280.0, 300.0 * d)
 	var marks := {"1_waves": state == "play" and wave_t > 6.0,
 		"2_mid": state == "play" and _miniboss_alive() and wave_t > 36.0,
 		"3_warning": state == "warning" and state_t > 1.0,

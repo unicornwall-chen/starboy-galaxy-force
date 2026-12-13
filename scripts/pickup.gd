@@ -24,5 +24,5 @@ func tick(d: float, player_pos: Vector2, magnet: bool) -> void:
 	position += vel * d
 	position.x = clampf(position.x, 30, 690)
 	rotation = sin(t * 4.0) * 0.15
-	if position.y > 1340:
+	if position.y > Game.H + 60:
 		dead = true

@@ -24,12 +24,12 @@ var center_l: Label
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	root = Control.new()
-	root.size = Vector2(720, 1280)
+	root.size = Vector2(720, Game.H)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	red = _rect(Color(1, 0, 0, 0), Vector2(720, 1280), Vector2.ZERO)
-	white = _rect(Color(1, 1, 1, 0), Vector2(720, 1280), Vector2.ZERO)
+	red = _rect(Color(1, 0, 0, 0), Vector2(720, Game.H), Vector2.ZERO)
+	white = _rect(Color(1, 1, 1, 0), Vector2(720, Game.H), Vector2.ZERO)
 
 	var top := _rect(Color(0.02, 0.06, 0.16, 0.55), Vector2(720, 112), Vector2.ZERO)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -76,30 +76,30 @@ func _ready() -> void:
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	portrait.size = Vector2(112, 108)
-	portrait.position = Vector2(12, 1160)
+	portrait.position = Vector2(12, Game.H - 120)
 	portrait.modulate = Color(1, 1, 1, 0.85)
 	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(portrait)
 
 	bomb_b = Game.icon_button("icon_mega_bomb", 112)
-	bomb_b.position = Vector2(470, 1150)
+	bomb_b.position = Vector2(470, Game.H - 130)
 	bomb_b.pressed.connect(func(): stage.use_bomb())
 	root.add_child(bomb_b)
 	bomb_l = Game.label("x2", 26, Color.WHITE)
-	bomb_l.position = Vector2(548, 1226)
+	bomb_l.position = Vector2(548, Game.H - 54)
 	root.add_child(bomb_l)
 	shield_b = Game.icon_button("icon_shield", 112)
-	shield_b.position = Vector2(592, 1150)
+	shield_b.position = Vector2(592, Game.H - 130)
 	shield_b.pressed.connect(func(): stage.use_shield())
 	root.add_child(shield_b)
 	shield_l = Game.label("x1", 26, Color.WHITE)
-	shield_l.position = Vector2(670, 1226)
+	shield_l.position = Vector2(670, Game.H - 54)
 	root.add_child(shield_l)
 
 	center_l = Game.label("", 52, Color(1, 0.9, 0.5), 10)
 	center_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	center_l.size = Vector2(720, 200)
-	center_l.position = Vector2(0, 520)
+	center_l.position = Vector2(0, Game.H * 0.4)
 	root.add_child(center_l)
 
 	_build_pause()
@@ -167,7 +167,7 @@ func show_warning() -> void:
 	w.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	w.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	w.size = Vector2(680, 128)
-	w.position = Vector2(760, 520)
+	w.position = Vector2(760, Game.H * 0.4)
 	w.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(w)
 	var tw := create_tween()
@@ -181,15 +181,15 @@ func show_warning() -> void:
 # ---------- 暫停 ----------
 func _build_pause() -> void:
 	pause_panel = Control.new()
-	pause_panel.size = Vector2(720, 1280)
+	pause_panel.size = Vector2(720, Game.H)
 	pause_panel.visible = false
 	root.add_child(pause_panel)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
-	dim.size = Vector2(720, 1280)
+	dim.size = Vector2(720, Game.H)
 	pause_panel.add_child(dim)
 	var p := Game.panel(520, 620)
-	p.position = Vector2(100, 320)
+	p.position = Vector2(100, (Game.H - 620) / 2)
 	pause_panel.add_child(p)
 	var t := Game.label("PAUSED", 48, Color(1, 0.85, 0.35))
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -228,14 +228,14 @@ func set_paused(v: bool) -> void:
 # ---------- 結算 ----------
 func show_result(win: bool, stats: Dictionary) -> void:
 	var c := Control.new()
-	c.size = Vector2(720, 1280)
+	c.size = Vector2(720, Game.H)
 	root.add_child(c)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.55)
-	dim.size = Vector2(720, 1280)
+	dim.size = Vector2(720, Game.H)
 	c.add_child(dim)
 	var p := Game.panel(620, 760)
-	p.position = Vector2(50, 250)
+	p.position = Vector2(50, (Game.H - 760) / 2)
 	c.add_child(p)
 	var title := Game.label("STAGE CLEAR!" if win else "MISSION FAILED", 54, Color(1, 0.85, 0.3) if win else Color(1, 0.4, 0.4), 10)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
