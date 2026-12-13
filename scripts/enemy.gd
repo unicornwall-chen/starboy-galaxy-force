@@ -34,6 +34,8 @@ func setup(st, k: String, pos: Vector2, params := {}) -> void:
 	var sc: float = float(d.w) / texture.get_width()
 	scale = Vector2(sc, sc)
 	flip_v = true
+	material = ShaderMaterial.new()
+	material.shader = preload("res://shaders/hitflash.gdshader")
 	var lv: int = stage.L
 	max_hp = d.hp * (1.0 + 0.18 * lv)
 	hp = max_hp
@@ -52,9 +54,11 @@ func aim() -> Vector2:
 
 func tick(d: float) -> void:
 	t += d
+	# 被擊中閃爍：0.18 秒內白色一閃一閃
 	if flash > 0.0:
-		flash = maxf(0.0, flash - d * 6.0)
-		self_modulate = Color(1, 1, 1).lerp(Color(3, 3, 3), flash)
+		flash = maxf(0.0, flash - d)
+		var on := flash > 0.0 and int(flash * 33.0) % 2 == 0
+		material.set_shader_parameter("flash", 0.8 if on else 0.0)
 	match kind:
 		"scout":
 			position.y += float(p.get("spd", 280.0)) * d
@@ -140,7 +144,7 @@ func _fire_every(d: float, interval: float, f: Callable) -> void:
 
 func damage(v: float) -> bool:
 	hp -= v
-	flash = 1.0
+	flash = 0.18
 	return hp <= 0.0
 
 func offscreen() -> bool:

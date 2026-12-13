@@ -414,7 +414,7 @@ func _player_hit() -> void:
 		return
 	player.hp -= 1
 	hp_lost += 1
-	player.invuln = 1.8
+	player.invuln = 2.0  # 被擊中後 2 秒無敵（機體閃爍）
 	if player.power > 1:
 		player.power -= 1
 		hud.pow_popup(false)

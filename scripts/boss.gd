@@ -7,13 +7,13 @@ extends Sprite2D
 const FLIP := {
 	"boss_01_iron_vulture": true,
 	"boss_02_asteroid_crusher": true,
-	"boss_03_void_leviathan": true,
-	"boss_04_frost_valkyrie": false,
+	"boss_03_void_leviathan": false,
+	"boss_04_frost_valkyrie": true,
 	"boss_05_inferno_phoenix": true,
-	"boss_06_gemini_dreadnought": true,
-	"boss_07_tempest_carrier": true,
+	"boss_06_gemini_dreadnought": false,
+	"boss_07_tempest_carrier": false,
 	"boss_08_phantom_eye": false,
-	"boss_09_judgment_bastion": true,
+	"boss_09_judgment_bastion": false,
 	"boss_10_emperor_omega": false,
 }
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
@@ -41,6 +41,8 @@ func setup(st, texname: String) -> void:
 	var sc := minf(target_w / texture.get_width(), 420.0 / texture.get_height())
 	scale = Vector2(sc, sc)
 	flip_v = FLIP.get(texname, false)
+	material = ShaderMaterial.new()
+	material.shader = preload("res://shaders/hitflash.gdshader")
 	aura = Sprite2D.new()
 	aura.texture = Game.tex("spark")
 	aura.modulate = Color(0.6, 0.2, 1.0, 0.9)
@@ -58,11 +60,13 @@ func bs() -> float:
 
 func tick(d: float) -> void:
 	t += d
+	# 被擊中閃爍（持續被打時會一直閃）
 	if flash > 0.0:
-		flash = maxf(0.0, flash - d * 12.0)
-		self_modulate = Color(1, 1, 1).lerp(Color(1.6, 1.6, 1.6), flash)
+		flash = maxf(0.0, flash - d)
+		var on := flash > 0.0 and int(flash * 33.0) % 2 == 0
+		material.set_shader_parameter("flash", 0.6 if on else 0.0)
 	if rage:
-		self_modulate = self_modulate * Color(1.0, 0.75 + 0.25 * sin(t * 10.0), 0.75 + 0.25 * sin(t * 10.0))
+		self_modulate = Color(1.0, 0.75 + 0.25 * sin(t * 10.0), 0.75 + 0.25 * sin(t * 10.0))
 	if aura:
 		var base := 1.0 if entering else 0.4
 		aura.modulate.a = base * (0.75 + 0.25 * sin(t * 6.0))
@@ -123,5 +127,6 @@ func damage(v: float) -> bool:
 	if entering:
 		return false
 	hp -= v
-	flash = maxf(flash, 0.5)
+	if flash <= 0.0:
+		flash = 0.18
 	return hp <= 0.0
