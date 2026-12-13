@@ -233,6 +233,8 @@ func _physics_process(d: float) -> void:
 			if state_t > 4.5:
 				_set_state("boss")
 		"boss_dying":
+			if boss:
+				boss.dying_tick(d)
 			if fmod(state_t, 0.18) < d and boss:
 				explode(boss.position + Vector2(randf_range(-150, 150), randf_range(-120, 120)), randf_range(1.2, 2.2))
 				shake = 10.0
@@ -475,6 +477,7 @@ func _boss_killed() -> void:
 		return
 	score += 20000 + L * 5000
 	_set_state("boss_dying")
+	boss.break_apart()
 	clear_beams()
 	Game.stop_bgm()
 	for b in ebullets:
@@ -801,6 +804,21 @@ func _autopilot(d: float) -> void:
 		if not shots_taken.has("ult"):
 			shots_taken["ult"] = true
 			get_tree().create_timer(1.2, false).timeout.connect(func(): _shot("ult"))
+	if Game.autotest_gif:
+		var gt := -1.0
+		if state == "warning" and state_t > 2.7: gt = state_t - 2.7
+		elif state == "boss": gt = 1.8 + state_t
+		elif state == "boss_dying": gt = 100.0 + state_t
+		if gt >= 0.0:
+			var k := int(gt / 0.1)
+			if not shots_taken.has(k):
+				shots_taken[k] = true
+				_gif_frame("%05d" % (int(gt * 10.0)))
+		if state == "boss" and state_t > 7.0 and boss:
+			boss.hp = 1.0
+		if state == "boss_dying" and state_t > 2.3:
+			get_tree().quit()
+		return
 	if Game.autotest_boss:
 		if state == "boss":
 			for k in [3.5, 7.8, 12.0, 16.2]:
@@ -819,6 +837,13 @@ func _autopilot(d: float) -> void:
 		if marks[k] and not shots_taken.has(k):
 			shots_taken[k] = true
 			_shot(k)
+
+func _gif_frame(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("/tmp/sb_gif")
+	var img := get_viewport().get_texture().get_image()
+	img.resize(img.get_width() / 2, img.get_height() / 2)
+	img.save_jpg("/tmp/sb_gif/%s.jpg" % name, 0.85)
 
 func _shot(name: String) -> void:
 	await RenderingServer.frame_post_draw

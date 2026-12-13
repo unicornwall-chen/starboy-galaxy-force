@@ -19,6 +19,9 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--autotest="):
 			Game.autotest = int(a.split("=")[1])
+		if a == "--bossgif":
+			Game.autotest_boss = true
+			Game.autotest_gif = true
 		if a == "--bossonly":
 			Game.autotest_boss = true
 		if a == "--die":

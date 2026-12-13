@@ -30,6 +30,10 @@ const ANIM := {
 	"boss_10_emperor_omega": {"flap": 0.055, "spd": 2.4, "swirl": 0.0, "glow": 0.8},
 }
 const PAD := 0.08
+# 有拆件圖的魔王：用骨架動畫（零件分開、各自會動）
+const RIGS := {
+	"boss_01_iron_vulture": preload("res://scripts/rigs/boss01_rig.gd"),
+}
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
 # 各魔王招式輪替表（依設計總表的 Signature Attack；前兩招是專屬武裝）
 const MOVES := {
@@ -77,22 +81,36 @@ var parts: Array = []      # [{off, r, hp, alive, spr}]
 var sweep_a := 0.0
 var seq := 0
 var tex_name := ""
+var content_size := Vector2.ONE
+# ---- 骨架動畫 ----
+var rig := {}            # 零件名稱 -> 轉軸節點
+var rig_spr := {}        # 零件名稱 -> Sprite2D
+var rig_dir := ""
+var rig_dmg := false
+var rig_flames: Array = []
+var wing_open := 0.0
+var breaking := false
 
 func setup(st, texname: String) -> void:
 	stage = st
 	tex_name = texname
-	texture = Game.tex(texname)
 	moves = MOVES.get(texname, PATTERNS)
+	var has_rig := RIGS.has(texname)
+	var an: Dictionary = ANIM.get(texname, {})
+	if has_rig:
+		content_size = RIGS[texname].CONTENT
+	else:
+		texture = Game.tex(texname)
+		content_size = texture.get_size()
 	var target_w := 400.0
-	var sc := minf(target_w / texture.get_width(), 420.0 / texture.get_height())
-	base_scale = sc * (1.0 + 2.0 * PAD)  # 留白後放大，畫面上的大小不變
+	var sc := minf(target_w / content_size.x, 420.0 / content_size.y)
+	base_scale = sc if has_rig else sc * (1.0 + 2.0 * PAD)  # 單張圖要留白放大，畫面上的大小不變
 	scale = Vector2(base_scale, base_scale)
-	flip_v = FLIP.get(texname, false)
+	flip_v = false if has_rig else FLIP.get(texname, false)
 	material = ShaderMaterial.new()
 	material.shader = preload("res://shaders/boss.gdshader")
-	var an: Dictionary = ANIM.get(texname, {})
-	material.set_shader_parameter("pad", PAD)
-	material.set_shader_parameter("flap_amp", an.get("flap", 0.02))
+	material.set_shader_parameter("pad", 0.0 if has_rig else PAD)
+	material.set_shader_parameter("flap_amp", 0.0 if has_rig else an.get("flap", 0.02))
 	material.set_shader_parameter("flap_speed", an.get("spd", 3.0))
 	material.set_shader_parameter("swirl_amp", an.get("swirl", 0.0))
 	material.set_shader_parameter("glow_amp", an.get("glow", 0.6))
@@ -104,8 +122,10 @@ func setup(st, texname: String) -> void:
 	aura.scale = Vector2(8, 8) / base_scale
 	aura.show_behind_parent = true
 	add_child(aura)
-	half_w = texture.get_width() * sc / 2.0
-	radius = minf(texture.get_width(), texture.get_height()) * sc * 0.36
+	if has_rig:
+		_build_rig(RIGS[texname])
+	half_w = content_size.x * sc / 2.0
+	radius = minf(content_size.x, content_size.y) * sc * 0.36
 	max_hp = 1000.0 + stage.L * 320.0
 	hp = max_hp
 	for pt in PARTS.get(texname, []):
@@ -126,7 +146,7 @@ func _make_emitter(c0: Color, c1: Color, s0: float, s1: float) -> CPUParticles2D
 	p.lifetime = 1.0
 	p.local_coords = false
 	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
-	p.emission_rect_extents = Vector2(texture.get_width() * 0.32, texture.get_height() * 0.25)
+	p.emission_rect_extents = Vector2(content_size.x * 0.32, content_size.y * 0.25)
 	p.direction = Vector2(0, -1)
 	p.spread = 40.0
 	p.gravity = Vector2(0, -40)
@@ -140,6 +160,92 @@ func _make_emitter(c0: Color, c1: Color, s0: float, s1: float) -> CPUParticles2D
 	p.color_ramp = g
 	add_child(p)
 	return p
+
+# ================= 骨架動畫 =================
+func _build_rig(R) -> void:
+	rig_dir = R.DIR
+	# 噴焰在最底層，接著主砲、機翼、機身、核心
+	for fp in R.FLAMES:
+		var f := Sprite2D.new()
+		f.texture = load(rig_dir + "flame.png")
+		f.centered = false
+		f.offset = Vector2(-f.texture.get_width() / 2.0, -f.texture.get_height())
+		f.position = fp
+		f.material = material
+		add_child(f)
+		rig_flames.append(f)
+	for n in ["cannon_l", "cannon_r", "wing_l", "wing_r", "body", "core"]:
+		var d: Dictionary = R.PARTS[n]
+		var pv := Node2D.new()
+		pv.position = d.pivot
+		pv.set_meta("base", d.pivot)
+		add_child(pv)
+		var sp := Sprite2D.new()
+		sp.texture = load(rig_dir + n + ".png")
+		sp.centered = false
+		sp.position = d.offset
+		sp.material = material
+		pv.add_child(sp)
+		rig[n] = pv
+		rig_spr[n] = sp
+	wing_open = 0.0
+
+func _anim_rig(d: float) -> void:
+	if rig.is_empty() or breaking:
+		return
+	# 登場時機翼由收折展開；之後上下拍動，狂暴時拍得更快更大
+	wing_open = move_toward(wing_open, 1.0, d * 0.7)
+	var fold := (1.0 - wing_open) * 0.55
+	var sp := 2.4 if not rage else 4.2
+	var amp := 0.06 if not rage else 0.1
+	var flap := sin(t * sp) * amp
+	rig.wing_l.rotation = fold + flap
+	rig.wing_r.rotation = -fold - flap
+	# 主砲轉向瞄準玩家（貼圖朝下 = 角度 PI/2），左右各限制 35 度
+	for n in ["cannon_l", "cannon_r"]:
+		var c: Node2D = rig[n]
+		var want := 0.0
+		if stage.player.alive:
+			want = (stage.player.position - c.global_position).angle() - PI / 2 - rotation
+		want = clampf(wrapf(want, -PI, PI), -0.6, 0.6)
+		c.rotation = lerp_angle(c.rotation, want, 5.0 * d)
+		c.position = c.get_meta("base") + Vector2(0, -16.0 * recoil).rotated(c.rotation)
+	# 核心脈動、噴焰跳動
+	var pulse := 1.0 + 0.06 * sin(t * 5.0) + 0.12 * recoil
+	rig.core.scale = Vector2(pulse, pulse)
+	for f in rig_flames:
+		f.scale = Vector2(randf_range(0.85, 1.1), randf_range(0.75, 1.3))
+	# 血量剩一半：換上受損版零件
+	if not rig_dmg and hp < max_hp * 0.5:
+		rig_dmg = true
+		for n in rig_spr:
+			rig_spr[n].texture = load(rig_dir + n + "_dmg.png")
+		for n in ["wing_l", "wing_r", "core"]:
+			stage.explode(rig[n].global_position, 1.6, "sfx_09_explosion_boss")
+
+# 被擊敗：零件四散飛開
+func break_apart() -> void:
+	if rig.is_empty():
+		return
+	breaking = true
+	for n in rig:
+		var pv: Node2D = rig[n]
+		var dir: Vector2 = pv.position.normalized() if pv.position.length() > 1.0 else Vector2(0, 1)
+		pv.set_meta("v", dir * randf_range(160, 320) + Vector2(0, -60))
+		pv.set_meta("spin", randf_range(-3.0, 3.0))
+	for f in rig_flames:
+		f.visible = false
+
+func dying_tick(d: float) -> void:
+	if not breaking:
+		return
+	for n in rig:
+		var pv: Node2D = rig[n]
+		var v: Vector2 = pv.get_meta("v")
+		v.y += 260.0 * d
+		pv.set_meta("v", v)
+		pv.position += v * d
+		pv.rotation += float(pv.get_meta("spin")) * d
 
 # 開火：機身往後頓一下、亮部閃一下
 func _kick(power := 1.0) -> void:
@@ -179,6 +285,7 @@ func tick(d: float) -> void:
 	fire_fx.emitting = r < 0.3
 	smoke.amount = 30 if r > 0.3 else 50
 	_update_parts()
+	_anim_rig(d)
 	if entering:
 		position.y = lerpf(position.y, 260.0, 1.1 * d)
 		if position.y > 250.0:
