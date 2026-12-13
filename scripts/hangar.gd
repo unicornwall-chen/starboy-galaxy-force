@@ -241,7 +241,7 @@ func _select_ship(i: int, sound := true) -> void:
 	for s in 3:
 		for k in 5:
 			stat_bars[s][k].color = Color(1, 0.8, 0.25) if k < d.stats[s] else Color(0.2, 0.25, 0.35)
-	weapon_l.text = "MAIN WEAPON\n" + d.weapon + "\nHP %d" % d.hp
+	weapon_l.text = "MAIN WEAPON\n" + d.weapon
 	ult_card.texture = Game.card_tex(d.card)
 	ult_title.text = d.ult
 	ult_desc.text = d.ult_desc

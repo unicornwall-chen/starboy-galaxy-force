@@ -2,7 +2,20 @@ extends Sprite2D
 ## 頭目：共用 4 種彈幕模組（扇形瞄準 / 環形 / 螺旋 / 彈雨），依關卡等級加強
 ## 血量剩 50% 進入狂暴：射速加快、彈數增加
 
-# 10 隻魔王一律照設計總表的原圖方向，不翻轉（v3 修正：之前翻轉造成第 4 關等魔王顛倒）
+# 魔王方向表：true = 上下翻轉（讓機頭朝下對著玩家）；false = 照原圖方向
+# 要改哪一隻，只要改這裡的 true / false
+const FLIP := {
+	"boss_01_iron_vulture": true,
+	"boss_02_asteroid_crusher": true,
+	"boss_03_void_leviathan": true,
+	"boss_04_frost_valkyrie": false,
+	"boss_05_inferno_phoenix": true,
+	"boss_06_gemini_dreadnought": true,
+	"boss_07_tempest_carrier": true,
+	"boss_08_phantom_eye": false,
+	"boss_09_judgment_bastion": true,
+	"boss_10_emperor_omega": false,
+}
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
 
 var stage
@@ -27,7 +40,7 @@ func setup(st, texname: String) -> void:
 	var target_w := 400.0
 	var sc := minf(target_w / texture.get_width(), 420.0 / texture.get_height())
 	scale = Vector2(sc, sc)
-	flip_v = false
+	flip_v = FLIP.get(texname, false)
 	aura = Sprite2D.new()
 	aura.texture = Game.tex("spark")
 	aura.modulate = Color(0.6, 0.2, 1.0, 0.9)

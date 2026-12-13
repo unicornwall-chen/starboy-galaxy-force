@@ -56,6 +56,8 @@ func setup(sid: String, pid: String) -> void:
 	max_hp = int(def.hp)
 	hp = max_hp
 	speed = float(def.speed)
+	if sid == "sf03":
+		shields += 1  # 重裝護甲：多一次護盾
 	if pid == "eric":
 		dmg_mult = 1.1
 	if pid == "ariel":

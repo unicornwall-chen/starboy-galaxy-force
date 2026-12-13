@@ -406,7 +406,6 @@ func _boss_killed() -> void:
 
 func on_boss_rage() -> void:
 	shake = 10.0
-	hud.show_center("WARNING: BOSS ENRAGED", 1.0, 36)
 
 # ---------- 玩家 ----------
 func _player_hit() -> void:
