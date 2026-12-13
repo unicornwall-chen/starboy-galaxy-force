@@ -8,6 +8,7 @@ const HangarScript = preload("res://scripts/hangar.gd")
 var current: Node = null
 
 func _ready() -> void:
+	Game.h_changed.connect(_on_h_changed)
 	# 自動測試模式：godot --path . -- --autotest=1
 	# 先讀測試參數（駕駛員／戰機），再處理截圖模式
 	for a in OS.get_cmdline_user_args():
@@ -42,6 +43,14 @@ func _ready() -> void:
 		goto_stage(Game.autotest - 1)
 	else:
 		goto_title()
+
+func _on_h_changed() -> void:
+	# 畫面高度改變（例如進入全螢幕）時，標題與機庫重新排版
+	await get_tree().process_frame
+	if current is TitleScript:
+		goto_title()
+	elif current is HangarScript:
+		goto_hangar(current.target_stage)
 
 func _swap(n: Node) -> void:
 	get_tree().paused = false

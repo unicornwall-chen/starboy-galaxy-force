@@ -101,8 +101,28 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_update_h)
 	_update_h()
 
+signal h_changed
+
 func _update_h() -> void:
-	H = maxf(1280.0, get_viewport().get_visible_rect().size.y)
+	var nh := maxf(1280.0, get_viewport().get_visible_rect().size.y)
+	if absf(nh - H) > 4.0:
+		H = nh
+		h_changed.emit()
+
+# ---------- 全螢幕（Android 瀏覽器） ----------
+func is_app_mode() -> bool:
+	if not OS.has_feature("web"):
+		return false
+	var r = JavaScriptBridge.eval("window.matchMedia('(display-mode: fullscreen)').matches || window.matchMedia('(display-mode: standalone)').matches", true)
+	return bool(r)
+
+func can_fullscreen() -> bool:
+	return OS.has_feature("web_android") and not is_app_mode() \
+		and DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN
+
+func go_fullscreen() -> void:
+	if can_fullscreen():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
 # ---------- 資源 ----------
 func tex(name: String) -> Texture2D:

@@ -90,7 +90,15 @@ func _ready() -> void:
 		sfx_b.modulate = Color.WHITE if Game.sfx_on else Color(0.4, 0.4, 0.4))
 	add_child(sfx_b)
 
-	var ver := Game.label("v0.5.1", 18, Color(0.7, 0.75, 0.9), 4)
+	# Android 瀏覽器：全螢幕按鈕（已從主畫面以 App 開啟時不顯示）
+	if Game.can_fullscreen():
+		var fs := Game.button("FULLSCREEN", false, 260, 60, 24)
+		fs.position = Vector2(230, btn_y + 372)
+		fs.pressed.connect(func(): Game.go_fullscreen())
+		add_child(fs)
+	start.pressed.connect(func(): Game.go_fullscreen(), CONNECT_ONE_SHOT)
+
+	var ver := Game.label("v0.5.2", 18, Color(0.7, 0.75, 0.9), 4)
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ver.size = Vector2(690, 30)
 	ver.position = Vector2(0, 14)
