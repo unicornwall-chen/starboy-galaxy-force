@@ -1,5 +1,5 @@
 extends Control
-## 機庫（出擊前）：選駕駛員 ERIC／ARIEL、選戰機 SF-01～04、看絕招、購買起始武器與加裝，然後出擊
+## 機庫（出擊前）：選駕駛員 ERIC／ARIEL／WALLACE／MANDY、選戰機 SF-01～08、看絕招、購買起始武器與加裝，然後出擊
 
 var main
 var target_stage := 0
@@ -21,6 +21,7 @@ var cost_l: Label
 var coins_l: Label
 var launch_b: Button
 var lock_l: Label
+var pilot_info: Label
 var view_ship := "sf01"   # 正在看的戰機（未購買時不會變成出擊機）
 
 func _ready() -> void:
@@ -49,40 +50,37 @@ func _ready() -> void:
 	coins_l.position = Vector2(400, y + 14)
 	add_child(coins_l)
 
-	# ----- 駕駛員 -----
+	# ----- 駕駛員（4 位一排，下方顯示選中者的被動） -----
 	y += 92
 	var px := 20.0
 	for pid in Game.PILOTS.keys():
 		var d: Dictionary = Game.PILOTS[pid]
 		var card := Button.new()
 		card.position = Vector2(px, y)
-		card.size = Vector2(330, 176)
-		card.flat = true
+		card.size = Vector2(160, 150)
 		var face := TextureRect.new()
 		face.texture = Game.tex(d.expr + "determined")
 		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		face.size = Vector2(130, 126)
-		face.position = Vector2(10, 10)
+		face.size = Vector2(112, 108)
+		face.position = Vector2(24, 8)
 		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(face)
-		var n := Game.label(d.name, 28, Color.WHITE, 6)
-		n.position = Vector2(150, 10)
+		var n := Game.label(d.name, 20, Color.WHITE, 5)
+		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		n.size = Vector2(160, 26)
+		n.position = Vector2(0, 116)
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(n)
-		var c := Game.label(d.call, 15, Color(0.6, 0.85, 1), 4)
-		c.position = Vector2(152, 46)
-		card.add_child(c)
-		var ps := Game.label(d.passive, 15, Color(1, 0.85, 0.4), 4)
-		ps.position = Vector2(152, 74)
-		card.add_child(ps)
-		var pd := Game.label(d.desc, 14, Color(0.85, 0.9, 1), 3)
-		pd.position = Vector2(152, 98)
-		card.add_child(pd)
 		var pidc: String = pid
 		card.pressed.connect(func(): _select_pilot(pidc))
 		add_child(card)
 		pilot_cards[pid] = card
-		px += 350
+		px += 172
+	pilot_info = Game.label("", 16, Color(0.85, 0.9, 1), 3)
+	pilot_info.position = Vector2(26, y + 154)
+	pilot_info.size = Vector2(670, 36)
+	add_child(pilot_info)
 	_select_pilot(Game.pilot, false)
 
 	# ----- 戰機 -----
@@ -222,6 +220,9 @@ func _select_pilot(pid: String, sound := true) -> void:
 	Game.pilot = pid
 	for k in pilot_cards:
 		_style_selected(pilot_cards[k], k == pid)
+	var d: Dictionary = Game.PILOTS[pid]
+	if pilot_info:
+		pilot_info.text = "%s  [%s]   %s" % [d.call, d.passive, d.desc.replace("\n", "  /  ")]
 	if sound:
 		Game.sfx("sfx_14_ui_click", -4)
 

@@ -83,7 +83,7 @@ func _ready() -> void:
 	if so.get("ult", false):
 		player.ults += 1
 		player.max_ults += 1
-	magnet_all = so.get("magnet", false)
+	magnet_all = so.get("magnet", false) or Game.pilot == "mandy"  # MANDY：道具全吸
 	Game.sortie = {}  # 買的東西只用在這一次出擊
 	player.position = Vector2(360, Game.H + 170)
 	world.add_child(player)
@@ -254,6 +254,7 @@ func _physics_process(d: float) -> void:
 		_autopilot(d)
 
 	_update_bullets(d)
+	_update_poison(d)
 	_update_beams(d)
 	_update_enemies(d)
 	_update_pickups(d)
@@ -348,11 +349,14 @@ func _update_bullets(d: float) -> void:
 	for i in range(pbullets.size() - 1, -1, -1):
 		var b = pbullets[i]
 		b.tick(d)
+		if b.gravity > 0.0:
+			_gravity_eat(b.position, b.gravity)
 		var hit := false
 		var part = boss.hit_part(b.position, b.radius) if boss and state == "boss" else null
 		if part != null:
 			hit = true
 			_spark(b.position)
+			_on_hit_fx(b, boss)
 			if boss.damage_part(part, b.dmg):
 				explode(boss.position + part.off, 1.6, "sfx_09_explosion_boss")
 				score += 2000
@@ -366,6 +370,7 @@ func _update_bullets(d: float) -> void:
 		elif boss and state == "boss" and b.position.distance_to(boss.position) < boss.radius + b.radius:
 			hit = true
 			_spark(b.position)
+			_on_hit_fx(b, boss)
 			if boss.damage(b.dmg):
 				_boss_killed()
 			else:
@@ -386,6 +391,7 @@ func _update_bullets(d: float) -> void:
 						continue
 					hit = true
 					_spark(b.position)
+					_on_hit_fx(b, e)
 					if e.damage(b.dmg):
 						_enemy_killed(e)
 					break
@@ -497,7 +503,7 @@ func _player_hit() -> void:
 		return
 	player.hp -= 1
 	hp_lost += 1
-	player.invuln = 2.0  # 被擊中後 2 秒無敵（機體閃爍）
+	player.invuln = player.hit_invuln  # 被擊中後無敵（機體閃爍；WALLACE 3 秒）
 	if player.power > 1:
 		player.power -= 1
 		hud.pow_popup(false)
@@ -799,6 +805,23 @@ func _autopilot(d: float) -> void:
 		player.position.y = move_toward(player.position.y, Game.H - 280.0, 300.0 * d)
 	if Game.autotest_die:
 		player.position = player.position.move_toward(Vector2(360, 600), 300.0 * d)
+	if Game.autotest_ship:
+		player.power = 5
+		if state == "play":
+			for k in [["s1_weapon", 7.0], ["s2_weapon", 9.5]]:
+				if wave_t > k[1] and not shots_taken.has(k[0]):
+					shots_taken[k[0]] = true
+					_shot(k[0])
+			if wave_t > 11.0 and player.can_ult() and not shots_taken.has("ult_used"):
+				shots_taken["ult_used"] = true
+				use_ult()
+				for k in [0.5, 1.6, 3.2]:
+					var nm := "s3_ult_%.1f" % k
+					get_tree().create_timer(k, false).timeout.connect(func(): _shot(nm))
+			if wave_t > 16.0:
+				print("SHIPTEST %s %s score=%d kills=%d hp=%d ults=%d absorbed=%d" % [Game.ship, Game.pilot, score, kills, player.hp, player.ults, player.absorbed])
+				get_tree().quit()
+		return
 	if not Game.autotest_boss and player.can_ult() and ((state == "boss" and state_t > 4.0) or (state == "play" and wave_t > 20.0 and enemies.size() >= 5)):
 		use_ult()
 		if not shots_taken.has("ult"):
@@ -850,3 +873,136 @@ func _shot(name: String) -> void:
 	DirAccess.make_dir_recursive_absolute("/tmp/sb_shots")
 	get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/%s_stage%02d.png" % [name, stage_index + 1])
 	print("SHOT ", name, " score=", score, " kills=", kills, "/", spawned, " power=", player.power, " t=", play_time)
+
+
+# ================= 新戰機 SF-05～08 共用 =================
+var poisons: Array = []   # [目標, 每秒傷害, 剩餘秒數]
+
+# 對敵人或魔王造成傷害（處理擊破與血條）
+func hurt(tg, dmg: float) -> void:
+	if tg == null or not is_instance_valid(tg):
+		return
+	if tg == boss:
+		if state != "boss":
+			return
+		if boss.damage(dmg):
+			_boss_killed()
+		else:
+			hud.set_boss_hp(boss.hp / boss.max_hp)
+	elif not tg.dead:
+		if tg.damage(dmg):
+			_enemy_killed(tg)
+
+func _on_hit_fx(b, tg) -> void:
+	if b.chain > 0:
+		chain_lightning(b.position, tg, b.chain, b.dmg * 0.8)
+	if b.poison > 0.0:
+		add_poison(tg, b.poison)
+
+# 附近的敵人（由近到遠）
+func targets_near(pos: Vector2, r: float, exclude: Array = []) -> Array:
+	var out: Array = []
+	for e in enemies:
+		if not e.dead and e.position.y > -20 and not exclude.has(e) and e.position.distance_to(pos) < r + e.radius:
+			out.append(e)
+	out.sort_custom(func(a, b): return a.position.distance_squared_to(pos) < b.position.distance_squared_to(pos))
+	return out
+
+# 閃電特效：鋸齒線，0.18 秒淡出
+func lightning(a: Vector2, b: Vector2, col := Color(0.65, 0.85, 1.0), w := 5.0) -> void:
+	var ln := Line2D.new()
+	ln.width = w
+	ln.default_color = col
+	ln.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	ln.end_cap_mode = Line2D.LINE_CAP_ROUND
+	var n := maxi(3, int(a.distance_to(b) / 26.0))
+	var perp := (b - a).normalized().orthogonal()
+	for k in n + 1:
+		var f := float(k) / n
+		var j := 0.0 if k == 0 or k == n else randf_range(-14, 14)
+		ln.add_point(a.lerp(b, f) + perp * j)
+	var core := ln.duplicate() as Line2D
+	core.width = w * 0.35
+	core.default_color = Color(1, 1, 1, 0.95)
+	ln.add_child(core)
+	lay_fx.add_child(ln)
+	var tw := ln.create_tween()
+	tw.tween_property(ln, "modulate:a", 0.0, 0.18)
+	tw.tween_callback(ln.queue_free)
+
+func chain_lightning(from: Vector2, first, n: int, dmg: float) -> void:
+	var done: Array = [first]
+	var p := from
+	for k in n:
+		var cand := targets_near(p, 230.0, done)
+		if cand.is_empty():
+			break
+		var e = cand[0]
+		lightning(p, e.position, Color(1.0, 0.9, 0.35))
+		done.append(e)
+		p = e.position
+		hurt(e, dmg)
+
+func add_poison(tg, dps: float) -> void:
+	var stacks := 0
+	for pz in poisons:
+		if pz[0] == tg:
+			stacks += 1
+			if pz[2] < 1.5:
+				pz[2] = 3.0  # 舊的層數一併續滿
+	if stacks < 6:
+		poisons.append([tg, dps, 3.0])
+
+func _update_poison(d: float) -> void:
+	for i in range(poisons.size() - 1, -1, -1):
+		var pz: Array = poisons[i]
+		var tg = pz[0]
+		pz[2] -= d
+		if pz[2] <= 0.0 or not is_instance_valid(tg) or (tg != boss and tg.dead):
+			poisons.remove_at(i)
+			continue
+		var dps: float = pz[1]
+		if tg == boss:
+			dps *= 2.5
+		hurt(tg, dps * d)
+		if randf() < 4.0 * d:
+			var s := Sprite2D.new()
+			s.texture = Game.tex("spark")
+			s.modulate = Color(0.45, 1.0, 0.3, 0.8)
+			s.scale = Vector2(0.25, 0.25)
+			s.position = tg.position + Vector2(randf_range(-30, 30), randf_range(-20, 20))
+			lay_fx.add_child(s)
+			var tw := s.create_tween().set_parallel()
+			tw.tween_property(s, "position:y", s.position.y - 40.0, 0.5)
+			tw.tween_property(s, "modulate:a", 0.0, 0.5)
+			tw.chain().tween_callback(s.queue_free)
+
+# SF-08 重力彈：吸掉半徑內的敵彈
+func _gravity_eat(pos: Vector2, r: float) -> void:
+	for i in range(ebullets.size() - 1, -1, -1):
+		var b = ebullets[i]
+		if b.position.distance_to(pos) < r:
+			score += 10
+			b.queue_free()
+			ebullets.remove_at(i)
+
+func remove_ebullet(i: int) -> void:
+	ebullets[i].queue_free()
+	ebullets.remove_at(i)
+
+# 斬擊特效（SF-06 絕招）
+func slash_fx() -> void:
+	for k in 5:
+		var ln := Line2D.new()
+		ln.width = 18.0
+		ln.default_color = Color(0.6, 1.0, 0.5, 0.95) if k % 2 == 0 else Color(1, 1, 1, 0.95)
+		var y0 := randf_range(0.1, 0.8) * Game.H
+		ln.add_point(Vector2(-60, y0))
+		ln.add_point(Vector2(780, y0 + randf_range(-380, 380)))
+		ln.scale = Vector2(0.01, 1)
+		lay_fx.add_child(ln)
+		var tw := ln.create_tween()
+		tw.tween_interval(k * 0.06)
+		tw.tween_property(ln, "scale:x", 1.0, 0.08)
+		tw.tween_property(ln, "width", 0.0, 0.3)
+		tw.tween_callback(ln.queue_free)

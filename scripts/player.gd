@@ -1,5 +1,5 @@
 extends Node2D
-## 主角機：SF-01～SF-04 四台戰機共用
+## 主角機：SF-01～SF-08 八台戰機共用
 ## 拖曳/鍵盤移動、自動射擊、火力 1~5 級、僚機、護盾、專屬絕招、側傾
 
 const BulletScript = preload("res://scripts/bullet.gd")
@@ -37,6 +37,14 @@ var speed := 560.0
 var dmg_mult := 1.0            # ERIC 被動：主砲 +10%
 var wing_rate := 1.0           # ARIEL 被動：僚機射速 +15%
 var ship_scale := 0.5
+var hit_invuln := 2.0          # 被擊中後無敵秒數（WALLACE 3 秒）
+var regen_t := 0.0             # MANDY：每 40 秒補 1 格血
+var absorbed := 0              # SF-07 機頭護盾吸收的子彈數
+var tesla_cd := 0.0
+var nose_spr: Sprite2D
+var wall: Node2D
+var hole: Node2D
+var _storm_cd := 0.0
 
 # 絕招狀態
 var ult_active := ""
@@ -63,6 +71,9 @@ func setup(sid: String, pid: String) -> void:
 	if pid == "ariel":
 		wing_rate = 1.15
 		ult_recharge_time *= 0.9
+	if pid == "wallace":
+		shields += 1
+		hit_invuln = 3.0
 
 func _ready() -> void:
 	for side in [-1, 1]:
@@ -73,6 +84,10 @@ func _ready() -> void:
 			# 原圖機鼻朝右上，轉成朝上；左側那台左右鏡像
 			w.flip_h = side < 0
 			w.rotation = 1.22 if side < 0 else -1.22
+		elif def.wing.begins_with("wing_"):
+			w.scale = Vector2(0.5, 0.5)
+			if ship_id == "sf06":
+				w.scale = Vector2(0.55, 0.55)
 		else:
 			w.scale = Vector2(0.75, 0.75)
 			w.flip_h = side > 0
@@ -89,6 +104,14 @@ func _ready() -> void:
 	ship.scale = Vector2(ship_scale, ship_scale)
 	ship.flip_v = def.flip  # SF-01 原圖機鼻朝下，翻成朝上
 	add_child(ship)
+	if ship_id == "sf07":
+		# 機頭正面小護盾
+		nose_spr = Sprite2D.new()
+		nose_spr.texture = Game.tex("hex_shield")
+		nose_spr.scale = Vector2(0.42, 0.22)
+		nose_spr.position = Vector2(0, -78)
+		nose_spr.modulate = Color(0.5, 1.0, 0.95, 0.55)
+		add_child(nose_spr)
 	core = Sprite2D.new()
 	core.texture = Game.tex("dot")
 	core.scale = Vector2(1.6, 1.6)
@@ -128,7 +151,7 @@ func tick(d: float) -> void:
 
 	if invuln > 0.0:
 		invuln -= d
-		ship.visible = ult_active == "overdrive" or int(invuln * 18.0) % 2 == 0
+		ship.visible = ult_active in ["overdrive", "shadow"] or int(invuln * 18.0) % 2 == 0
 	else:
 		ship.visible = true
 	if shield_time > 0.0:
@@ -152,7 +175,28 @@ func tick(d: float) -> void:
 		w.visible = power >= 3
 		var side: int = w.get_meta("side")
 		var target := Vector2(side * 78, 30 + sin(t * 3.0 + side) * 8.0)
-		w.position = w.position.lerp(target, 10.0 * d)
+		match ship_id:
+			"sf06":
+				# 雙刃迴旋盤繞著機身轉
+				var a := t * 4.2 + (0.0 if side < 0 else PI)
+				target = Vector2(cos(a), sin(a) * 0.85) * 84.0
+				w.rotation += 14.0 * d
+			"sf07":
+				target = Vector2(side * 64, -66 + sin(t * 3.0 + side) * 4.0)
+			"sf05", "sf08":
+				w.rotation = sin(t * 2.0 + side) * 0.15
+		w.position = w.position.lerp(target, (16.0 if ship_id == "sf06" else 10.0) * d)
+
+	# MANDY：每 40 秒自動補 1 格血
+	if pilot_id == "mandy":
+		regen_t += d
+		if regen_t >= 40.0:
+			regen_t = 0.0
+			if hp < max_hp:
+				hp += 1
+				Game.sfx("sfx_12_pickup_hp", -4)
+				stage.hud.refresh()
+	_ship_specials(d)
 
 	fire_cd -= d
 	if fire_cd <= 0.0:
@@ -219,10 +263,53 @@ func _fire() -> void:
 			for x in xs4:
 				_shot("bullet_prism", Vector2(x, -50), x * 0.15, 1300.0, 1.0, 1.0, 11.0)
 			Game.sfx("sfx_02_laser_lightning", -22.0, 0.12)
+		"sf05":
+			# 連鎖閃電彈
+			fire_cd = 0.13
+			var xs5: Array = [[0], [-10, 10], [-12, 0, 12], [-16, -5, 5, 16], [-20, -10, 0, 10, 20]][power - 1]
+			var hops: int = [2, 2, 3, 3, 4][power - 1]
+			for x in xs5:
+				var b = _shot("bullet_laser", Vector2(x, -52), x * 0.25, 1500.0, 1.0, 1.0, 11.0)
+				b.modulate = Color(1.0, 0.95, 0.4)
+				b.chain = hops
+			Game.sfx("sfx_02_laser_lightning", -21.0, 0.12)
+		"sf06":
+			# 高速毒針
+			fire_cd = 0.06
+			var xs6: Array = [[0], [-6, 6], [-10, 0, 10], [-12, -4, 4, 12], [-16, -8, 0, 8, 16]][power - 1]
+			for x in xs6:
+				var b = _shot("bullet_laser", Vector2(x, -54), x * 0.35, 1900.0, 0.45, 1.0, 9.0)
+				b.scale = Vector2(0.55, 0.9)
+				b.modulate = Color(0.45, 1.0, 0.35)
+				b.poison = 1.2
+			Game.sfx("sfx_01_laser_plasma", -24.0, 0.1)
+		"sf07":
+			# 波動光束：兩道相位相反的蛇行光束
+			fire_cd = 0.14
+			var lanes: Array = [[0], [0], [-18, 18], [-18, 18], [-30, 0, 30]][power - 1]
+			for x in lanes:
+				for ph in [-1, 1]:
+					var b = _shot("bullet_prism", Vector2(x, -56), 0, 1100.0, 1.25, 1.1, 14.0)
+					b.modulate = Color(0.55, 1.0, 0.9) if ph < 0 else Color(0.85, 0.6, 1.0)
+					b.wave_amp = 9.0 * ph + (4.0 * ph if power >= 2 else 0.0)
+					b.wave_freq = 11.0
+			Game.sfx("sfx_02_laser_lightning", -22.0, 0.14)
+		"sf08":
+			# 重力彈：慢速大顆，沿路吸掉敵彈
+			fire_cd = 0.22
+			var angs: Array = [[0], [0], [-6, 6], [-8, 0, 8], [-12, -4, 4, 12]][power - 1]
+			for a in angs:
+				var b = _shot("spark", Vector2(0, -50), a, 760.0, 2.0, 0.55, 18.0)
+				b.modulate = Color(0.75, 0.4, 1.0)
+				b.spin = 9.0
+				b.gravity = 40.0 + power * 6.0
+			Game.sfx("sfx_01_laser_plasma", -18.0, 0.18)
 
 func _wing_fire() -> void:
+	if ship_id in ["sf05", "sf06"]:
+		return  # 特斯拉電球自動電擊、迴旋盤用切的，不射子彈
 	for w in wings:
-		var tex := "bullet_prism" if ship_id == "sf04" else ("bullet_laser" if ship_id == "sf02" else "bullet_player")
+		var tex := "bullet_prism" if ship_id in ["sf04", "sf07"] else ("bullet_laser" if ship_id == "sf02" else "bullet_player")
 		var b = _shot(tex, w.position + Vector2(0, -24), 0, 1150.0, 0.8, 0.8)
 		b.dmg = 0.8  # 僚機不吃主砲加成
 		if ship_id == "sf02":
@@ -311,6 +398,29 @@ func use_ult() -> bool:
 			ult_t = 5.0
 			_start_constellation()
 			Game.sfx("sfx_15_ui_upgrade", -2)
+		"sf05":
+			ult_active = "storm"
+			ult_t = 4.0
+			_storm_cd = 0.0
+			invuln = maxf(invuln, 1.0)
+			stage.hud.flash_white()
+			Game.sfx("sfx_02_laser_lightning", 0)
+		"sf06":
+			ult_active = "shadow"
+			ult_t = 3.0
+			invuln = maxf(invuln, 3.3)
+			ship.modulate = Color(0.4, 1.0, 0.5, 0.3)
+			Game.sfx("sfx_05_shield_activate", -2)
+		"sf07":
+			ult_active = "wall"
+			ult_t = 5.0
+			_start_wall()
+			Game.sfx("sfx_05_shield_activate", 0)
+		"sf08":
+			ult_active = "hole"
+			ult_t = 4.0
+			_start_hole()
+			Game.sfx("sfx_04_mega_bomb", -4)
 	return true
 
 func _tick_ult(d: float) -> void:
@@ -365,6 +475,17 @@ func _tick_ult(d: float) -> void:
 					b.life = 1.6
 					stage.add_pbullet(b)
 			stage.convert_bullets(position, 230.0)
+		"storm":
+			_storm_cd -= d
+			while _storm_cd <= 0.0:
+				_storm_cd += 0.09
+				_storm_strike()
+		"wall":
+			wall.position = Vector2(-position.x + 360.0, -150.0)
+			wall.modulate.a = 0.75 + 0.25 * sin(t * 20.0)
+			_wall_reflect()
+		"hole":
+			_hole_tick(d)
 	if ult_t <= 0.0:
 		_end_ult()
 
@@ -426,6 +547,24 @@ func _end_ult() -> void:
 	if funnel_lines:
 		funnel_lines.queue_free()
 		funnel_lines = null
+	if ult_active == "shadow":
+		# 隱形結束：全畫面暗影斬
+		ship.modulate = Color.WHITE
+		stage.slash_fx()
+		stage.hud.flash_white()
+		stage.shake = 18.0
+		stage.clear_enemy_bullets(10)
+		stage.damage_all(40.0 + stage.L * 4.0, 0.08)
+		Game.sfx("sfx_04_mega_bomb", 0)
+	if wall:
+		wall.queue_free()
+		wall = null
+	if hole:
+		var h := hole
+		hole = null
+		var tw := h.create_tween()
+		tw.tween_property(h, "scale", Vector2(0.05, 0.05), 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		tw.tween_callback(h.queue_free)
 	ult_active = ""
 	stage.hud.refresh()
 
@@ -441,3 +580,196 @@ func use_shield() -> bool:
 	hex_spr.visible = false
 	Game.sfx("sfx_05_shield_activate", -4)
 	return true
+
+# ================= SF-05～08 專屬：僚機與護盾 =================
+func _ship_specials(d: float) -> void:
+	var eb: Array = stage.ebullets
+	match ship_id:
+		"sf05":
+			# 特斯拉電球：電擊半徑內最近的敵人
+			if power >= 3:
+				tesla_cd -= d
+				if tesla_cd <= 0.0:
+					tesla_cd = 0.42 / wing_rate
+					for w in wings:
+						var wp: Vector2 = position + w.position
+						var tg = null
+						var near: Array = stage.targets_near(wp, 300.0)
+						if not near.is_empty():
+							tg = near[0]
+						elif stage.boss and stage.state == "boss" and wp.distance_to(stage.boss.position) < 300.0 + stage.boss.radius:
+							tg = stage.boss
+						if tg != null:
+							stage.lightning(wp, tg.position, Color(0.5, 0.8, 1.0), 4.0)
+							stage.hurt(tg, 1.4)
+		"sf06":
+			# 雙刃迴旋盤：切敵人、切子彈
+			if power >= 3:
+				for w in wings:
+					var wp: Vector2 = position + w.position
+					for e in stage.targets_near(wp, 34.0):
+						stage.hurt(e, 9.0 * d * wing_rate)
+					for i in range(eb.size() - 1, -1, -1):
+						if eb[i].position.distance_to(wp) < 34.0:
+							stage.remove_ebullet(i)
+		"sf07":
+			# 機頭護盾：吸前方子彈，每 20 顆＝1 次絕招
+			var nose := position + Vector2(0, -70)
+			for i in range(eb.size() - 1, -1, -1):
+				var bp: Vector2 = eb[i].position
+				if bp.y < position.y - 30.0 and bp.distance_to(nose) < 60.0:
+					stage.remove_ebullet(i)
+					_absorb()
+				elif power >= 3:
+					for w in wings:
+						if bp.distance_to(position + w.position) < 34.0:
+							stage.remove_ebullet(i)
+							Game.sfx("sfx_06_shield_deflect", -12, 0.08)
+							break
+			nose_spr.modulate.a = move_toward(nose_spr.modulate.a, 0.45, 2.0 * d)
+		"sf08":
+			# 重力核心：周圍的敵彈減速 50%
+			if power >= 3:
+				for b in eb:
+					if not b.slowed:
+						for w in wings:
+							if b.position.distance_to(position + w.position) < 120.0:
+								b.slowed = true
+								b.vel *= 0.5
+								b.modulate = Color(0.8, 0.6, 1.0)
+								break
+
+func _absorb() -> void:
+	absorbed += 1
+	nose_spr.modulate.a = 1.0
+	Game.sfx("sfx_06_shield_deflect", -10, 0.06)
+	if ults < max_ults:
+		ult_charge += 1.0 / 20.0
+		if ult_charge >= 1.0:
+			ult_charge = 0.0
+			ults += 1
+			Game.sfx("sfx_15_ui_upgrade", -4)
+			stage.hud.refresh()
+
+# ---------- SF-05 THUNDERSTORM ----------
+func _storm_strike() -> void:
+	var pool: Array = []
+	for e in stage.enemies:
+		if not e.dead and e.position.y > 0 and e.position.y < Game.H:
+			pool.append(e)
+	var tg = null
+	if stage.boss and stage.state == "boss" and (pool.is_empty() or randf() < 0.35):
+		tg = stage.boss
+	elif not pool.is_empty():
+		tg = pool[randi() % pool.size()]
+	var at: Vector2
+	if tg != null:
+		at = tg.position + Vector2(randf_range(-20, 20), randf_range(-20, 20))
+		if tg == stage.boss:
+			stage.hurt(tg, stage.boss.max_hp * 0.0022)
+		else:
+			stage.hurt(tg, 5.0 + stage.L * 0.8)
+	else:
+		at = Vector2(randf_range(60, 660), randf_range(100, Game.H * 0.6))
+	stage.lightning(Vector2(at.x + randf_range(-80, 80), -20), at, Color(1.0, 0.9, 0.4), 9.0)
+	stage._gravity_eat(at, 70.0)  # 落雷順便劈掉附近敵彈
+	stage.shake = maxf(stage.shake, 5.0)
+	Game.sfx("sfx_02_laser_lightning", -10, 0.07)
+
+# ---------- SF-07 AURORA WALL ----------
+func _start_wall() -> void:
+	wall = Node2D.new()
+	for k in 3:
+		var ln := Line2D.new()
+		ln.width = [44.0, 22.0, 8.0][k]
+		var g := Gradient.new()
+		g.set_color(0, [Color(0.3, 1.0, 0.85, 0.35), Color(0.5, 1.0, 0.9, 0.8), Color(1, 1, 1, 1)][k])
+		g.set_color(1, [Color(0.7, 0.4, 1.0, 0.35), Color(0.8, 0.55, 1.0, 0.8), Color(1, 1, 1, 1)][k])
+		ln.gradient = g
+		ln.add_point(Vector2(-360, 0))
+		ln.add_point(Vector2(360, 0))
+		wall.add_child(ln)
+	add_child(wall)
+
+func _wall_reflect() -> void:
+	var wy := position.y - 150.0
+	var eb: Array = stage.ebullets
+	for i in range(eb.size() - 1, -1, -1):
+		var b = eb[i]
+		if b.position.y > wy - 26.0 and b.position.y < wy + 30.0:
+			var pos: Vector2 = b.position
+			stage.remove_ebullet(i)
+			var r = BulletScript.new()
+			r.texture = Game.tex("bullet_prism")
+			r.modulate = Color(0.6, 1.0, 0.9)
+			r.position = pos
+			r.vel = Vector2(randf_range(-80, 80), -1100)
+			r.radius = 12.0
+			r.dmg = 2.0
+			r.stage = stage
+			stage.add_pbullet(r)
+			Game.sfx("sfx_06_shield_deflect", -10, 0.05)
+
+# ---------- SF-08 SINGULARITY ----------
+func _hole_center() -> Vector2:
+	return Vector2(360, Game.H * 0.33)
+
+func _start_hole() -> void:
+	hole = Node2D.new()
+	hole.position = _hole_center()
+	var ring := Sprite2D.new()
+	ring.texture = Game.tex("ring")
+	ring.modulate = Color(0.75, 0.4, 1.0, 0.9)
+	ring.scale = Vector2(1.3, 1.3)
+	hole.add_child(ring)
+	var ring2 := Sprite2D.new()
+	ring2.texture = Game.tex("ring")
+	ring2.modulate = Color(1.0, 0.8, 0.35, 0.7)
+	ring2.scale = Vector2(0.95, 0.6)
+	hole.add_child(ring2)
+	var core := Sprite2D.new()
+	core.texture = Game.tex("dot")
+	core.modulate = Color(0, 0, 0, 1)
+	core.scale = Vector2(9, 9)
+	hole.add_child(core)
+	var fx := CPUParticles2D.new()
+	fx.texture = Game.tex("spark")
+	fx.amount = 70
+	fx.lifetime = 0.9
+	fx.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE_SURFACE
+	fx.emission_sphere_radius = 240.0
+	fx.gravity = Vector2.ZERO
+	fx.radial_accel_min = -520.0
+	fx.radial_accel_max = -380.0
+	fx.scale_amount_min = 0.15
+	fx.scale_amount_max = 0.35
+	fx.color = Color(0.8, 0.5, 1.0, 0.8)
+	hole.add_child(fx)
+	hole.scale = Vector2(0.05, 0.05)
+	stage.lay_fx.add_child(hole)
+	hole.create_tween().tween_property(hole, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	stage.shake = 14.0
+
+func _hole_tick(d: float) -> void:
+	var c := _hole_center()
+	hole.rotation -= 3.5 * d
+	hole.get_child(1).rotation += 7.0 * d
+	var eb: Array = stage.ebullets
+	for i in range(eb.size() - 1, -1, -1):
+		var b = eb[i]
+		var to: Vector2 = c - b.position
+		if to.length() < 60.0:
+			stage.score += 15
+			stage.remove_ebullet(i)
+		else:
+			b.position += to.normalized() * minf(900.0, 260000.0 / maxf(to.length(), 60.0)) * d
+	for e in stage.enemies:
+		if e.dead:
+			continue
+		var to2: Vector2 = c - e.position
+		if e.kind != "miniboss":
+			e.position += to2.normalized() * minf(320.0, to2.length() * 2.0) * d
+		if to2.length() < 150.0:
+			stage.hurt(e, (30.0 + stage.L * 3.0) * d)
+	if stage.boss and stage.state == "boss":
+		stage.hurt(stage.boss, stage.boss.max_hp * 0.016 * d)

@@ -29,19 +29,29 @@ func _ready() -> void:
 	sub.position = Vector2(0, 170)
 	add_child(sub)
 
-	# ERIC 左下、ARIEL（鏡像立繪）右下，兩位駕駛員一起出現；目前選擇的駕駛員較亮
-	for pid in ["eric", "ariel"]:
+	# 四位駕駛員在下方排成一排（像合照），目前選擇的駕駛員放最前面、較亮
+	var order := ["eric", "wallace", "mandy", "ariel"]
+	var xs := {"eric": -20.0, "wallace": 150.0, "mandy": 320.0, "ariel": 490.0}
+	var sz := Vector2(250, 241)
+	var pics: Array = []
+	for pid in order:
 		var pic := TextureRect.new()
 		pic.texture = Game.tex(Game.PILOTS[pid].cockpit)
 		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		pic.size = Vector2(380, 370)
-		pic.position = Vector2(0 if pid == "eric" else 340, Game.H - 370)
+		pic.size = sz
+		pic.position = Vector2(xs[pid], Game.H - sz.y)
 		if pid != Game.pilot:
-			pic.modulate = Color(0.7, 0.7, 0.75)
+			pic.modulate = Color(0.62, 0.62, 0.7)
+		pics.append(pic)
 		add_child(pic)
-		var nm := Game.label(Game.PILOTS[pid].name, 22, Color(1, 0.9, 0.6) if pid == Game.pilot else Color(0.7, 0.8, 0.95), 5)
-		nm.position = Vector2(16 if pid == "eric" else 610, Game.H - 400)
+	move_child(pics[order.find(Game.pilot)], -1)  # 選中的放最上層
+	for pid in order:
+		var on: bool = pid == Game.pilot
+		var nm := Game.label(Game.PILOTS[pid].name, 20 if not on else 24, Color(1, 0.9, 0.6) if on else Color(0.7, 0.8, 0.95), 5)
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm.size = Vector2(180, 30)
+		nm.position = Vector2(xs[pid] + 35.0, Game.H - sz.y - 30.0)
 		add_child(nm)
 
 	var ship := TextureRect.new()
@@ -98,7 +108,7 @@ func _ready() -> void:
 		add_child(fs)
 	start.pressed.connect(func(): Game.go_fullscreen(), CONNECT_ONE_SHOT)
 
-	var ver := Game.label("v0.7.1", 18, Color(0.7, 0.75, 0.9), 4)
+	var ver := Game.label("v0.8", 18, Color(0.7, 0.75, 0.9), 4)
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ver.size = Vector2(690, 30)
 	ver.position = Vector2(0, 14)

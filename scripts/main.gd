@@ -24,6 +24,8 @@ func _ready() -> void:
 			Game.autotest_gif = true
 		if a == "--bossonly":
 			Game.autotest_boss = true
+		if a == "--shiptest":
+			Game.autotest_ship = true
 		if a == "--die":
 			Game.autotest_die = true
 		if a.begins_with("--ship="):

@@ -21,6 +21,10 @@ const PILOTS := {
 		"passive": "HOT-BLOODED ASSAULT", "desc": "Main gun damage +10%"},
 	"ariel": {"name": "ARIEL", "call": "STELLA VALKYRIE", "expr": "ariel_expr_", "cockpit": "ariel_cockpit",
 		"passive": "STARLIGHT RESONANCE", "desc": "Wingman fire rate +15%\nUltimate recharge -10%"},
+	"wallace": {"name": "WALLACE", "call": "IRON EAGLE", "expr": "wallace_expr_", "cockpit": "wallace_cockpit",
+		"passive": "IRON VETERAN", "desc": "Starts with +1 shield\nInvincible 3 sec after a hit"},
+	"mandy": {"name": "MANDY", "call": "FLEET ENGINEER", "expr": "mandy_expr_", "cockpit": "mandy_cockpit",
+		"passive": "FIELD ENGINEER", "desc": "Repairs 1 HP every 40 sec\nAll items fly to you"},
 }
 
 # ---------- 四大主力戰機（v3） ----------
@@ -46,6 +50,26 @@ const SHIPS := {
 		"weapon": "Ice-blue prism beams. From Lv.3, auto-homing star shards join the attack.",
 		"ult": "STELLA PRISM CONSTELLATION", "ult_short": "CONSTELLATION", "ult_icon": "icon_starlight_nova",
 		"ult_desc": "6 crescent funnels form a star. Prism lasers shred enemies and turn bullets into score."},
+	"sf05": {"price": 1800, "name": "SF-05 THUNDER FALCON", "role": "CHAIN LIGHTNING INTERCEPTOR", "tex": "ship_sf05", "flip": false,
+		"hp": 5, "speed": 600.0, "stats": [4, 4, 2], "wing": "wing_sf05", "card": "ult_05_thunderstorm",
+		"weapon": "Chain lightning bolts: every hit arcs to 2-4 nearby enemies. Tesla orbs zap anything close.",
+		"ult": "THUNDERSTORM", "ult_short": "THUNDER", "ult_icon": "icon_starlight_nova",
+		"ult_desc": "4 sec lightning storm. Bolts strike every enemy on screen again and again."},
+	"sf06": {"price": 2000, "name": "SF-06 SHADOW VIPER", "role": "STEALTH POISON ASSASSIN", "tex": "ship_sf06", "flip": false,
+		"hp": 5, "speed": 640.0, "stats": [3, 5, 2], "wing": "wing_sf06", "card": "ult_06_shadow_strike",
+		"weapon": "High-speed venom needles. Poison deals damage for 3 sec and stacks. Twin blade discs orbit and cut bullets.",
+		"ult": "SHADOW STRIKE", "ult_short": "SHADOW", "ult_icon": "icon_mega_bomb",
+		"ult_desc": "3 sec stealth and invincible, then a full-screen shadow slash cuts down everything."},
+	"sf07": {"price": 2200, "name": "SF-07 AURORA GUARDIAN", "role": "SHIELD & REFLECT DEFENDER", "tex": "ship_sf07", "flip": false,
+		"hp": 5, "speed": 500.0, "stats": [3, 2, 5], "wing": "wing_sf07", "card": "ult_07_aurora_wall",
+		"weapon": "Wave beams. The nose shield eats bullets in front: every 20 absorbed charges 1 ultimate. Shield drones block bullets.",
+		"ult": "AURORA WALL", "ult_short": "AURORA", "ult_icon": "icon_prism_barrier",
+		"ult_desc": "5 sec giant aurora wall in front of you. Every enemy bullet bounces back at the enemy."},
+	"sf08": {"price": 2500, "name": "SF-08 NOVA SINGULARITY", "role": "GRAVITY CONTROL", "tex": "ship_sf08", "flip": false,
+		"hp": 5, "speed": 560.0, "stats": [5, 3, 3], "wing": "wing_sf08", "card": "ult_08_singularity",
+		"weapon": "Gravity orbs swallow enemy bullets along their path. Gravity cores slow nearby bullets by 50%.",
+		"ult": "SINGULARITY", "ult_short": "BLACK HOLE", "ult_icon": "icon_starlight_nova",
+		"ult_desc": "A giant black hole opens mid-screen for 4 sec, devouring bullets and small enemies."},
 }
 
 # ---------- 出擊前購買（每次出擊扣款） ----------
@@ -57,6 +81,7 @@ const SHOP := {
 	"magnet": {"name": "ITEM MAGNET", "cost": 80},
 }
 
+var autotest_ship := false  # --shiptest：滿火力測試武器與絕招
 var pilot := "eric"
 var ship := "sf01"
 var owned: Array = ["sf01"]  # 已購買的戰機

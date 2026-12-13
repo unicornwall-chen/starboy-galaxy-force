@@ -28,6 +28,11 @@ var wave_amp := 0.0       # 蛇行幅度（像素）
 var wave_freq := 6.0
 var spin := 0.0           # 自轉速度
 var face_vel := false     # 圖片轉向飛行方向
+# ---- 我方新戰機用 ----
+var chain := 0            # SF-05 連鎖閃電：打中後再跳幾個敵人
+var poison := 0.0         # SF-06 毒針：每層每秒傷害
+var gravity := 0.0        # SF-08 重力彈：吸掉這個半徑內的敵彈
+var slowed := false       # 敵彈：已被重力核心減速
 
 func tick(d: float) -> void:
 	life -= d
