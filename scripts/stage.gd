@@ -12,6 +12,9 @@ const CoopScript = preload("res://scripts/coop.gd")
 
 var main
 var stage_index := 0
+var lay_fg: Node2D
+var fg_tex: Array = []
+var fg_t := 3.0
 var L := 0
 var data: Dictionary
 
@@ -125,6 +128,7 @@ func _ready() -> void:
 	lay_eb = Node2D.new(); world.add_child(lay_eb)
 	lay_fx = Node2D.new(); world.add_child(lay_fx)
 
+	_add_foreground()
 	_add_near_dust()
 	hud = HudScript.new()
 	hud.stage = self
@@ -254,6 +258,7 @@ func _physics_process(d: float) -> void:
 	bg.position.x = -360.0 * (BG_ZOOM - 1.0) + bg_shift
 	dust_mid.position.x = 360.0 + bg_shift * 2.0
 	dust_near.position.x = 360.0 + bg_shift * 5.0
+	_update_foreground(d)
 
 	match state:
 		"intro":
@@ -1235,6 +1240,42 @@ func _add_dust() -> void:
 	var c: Color = bg_base.lightened(0.5)
 	dust_mid = _dust(22, 520.0, 0.18, 0.4, Color(c.r, c.g, c.b, 0.35))
 	add_child(dust_mid)
+
+# 前景層：靠近鏡頭的大物件（太空站骨架、岩石…），比背景快約 3 倍掠過，貼著畫面左右兩側
+func _add_foreground() -> void:
+	lay_fg = Node2D.new()
+	add_child(lay_fg)
+	for k in ["a", "b"]:
+		var path := "res://assets/fg/fg_s%02d_%s.png" % [stage_index + 1, k]
+		if ResourceLoader.exists(path):
+			fg_tex.append(load(path))
+
+func _update_foreground(d: float) -> void:
+	if fg_tex.is_empty():
+		return
+	var sp := 270.0 if state != "boss" else 180.0
+	lay_fg.position.x = bg_shift * 7.0
+	for c in lay_fg.get_children():
+		c.position.y += sp * d
+		c.rotation += c.get_meta("spin") * d
+		if c.position.y > Game.H + 600.0:
+			c.queue_free()
+	fg_t -= d
+	if fg_t > 0.0 or state in ["clear", "dead", "result"]:
+		return
+	fg_t = randf_range(5.0, 9.0)
+	var sp2 := Sprite2D.new()
+	sp2.texture = fg_tex[randi() % fg_tex.size()]
+	var w := sp2.texture.get_width()
+	sp2.scale = Vector2.ONE * randf_range(560.0, 700.0) / w
+	sp2.flip_h = randf() < 0.5
+	var left := randf() < 0.5
+	# 斜放、一半在畫面外，避免擋住中間戰場
+	sp2.rotation = randf_range(1.15, 1.5) * (1.0 if left else -1.0) + (PI if randf() < 0.5 else 0.0)
+	sp2.position = Vector2(randf_range(-80.0, 60.0) if left else randf_range(660.0, 800.0), -560.0)
+	sp2.set_meta("spin", randf_range(-0.06, 0.06))
+	sp2.modulate = Color(0.78, 0.8, 0.9, 0.86)
+	lay_fg.add_child(sp2)
 
 # 近景：大而淡的光斑，從飛機前面快速掠過（畫在所有東西上面）
 func _add_near_dust() -> void:
