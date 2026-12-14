@@ -56,6 +56,7 @@ var pod_arc: Line2D
 # 絕招狀態
 var ult_active := ""
 var ult_t := 0.0
+var _od_fx := 0.0
 var beams: Array = []
 var funnels: Array = []
 var funnel_lines: Line2D
@@ -362,6 +363,22 @@ func _missile(off: Vector2, ang_deg: float, dmg: float) -> void:
 	b.stage = stage
 	b.life = 3.5
 	stage.add_pbullet(b)
+	if ult_active == "barrage":
+		var tr := CPUParticles2D.new()
+		tr.texture = Game.tex("dot")
+		tr.amount = 18
+		tr.lifetime = 0.45
+		tr.local_coords = false
+		tr.gravity = Vector2.ZERO
+		tr.initial_velocity_max = 20.0
+		tr.scale_amount_min = 1.2
+		tr.scale_amount_max = 2.2
+		var g := Gradient.new()
+		g.set_color(0, Color(1.0, 0.8, 0.45, 0.8))
+		g.set_color(1, Color(0.6, 0.65, 0.7, 0.0))
+		tr.color_ramp = g
+		tr.show_behind_parent = true
+		b.add_child(tr)
 
 func _shard(off: Vector2, ang_deg: float) -> void:
 	var b = BulletScript.new()
@@ -424,7 +441,7 @@ func use_ult() -> bool:
 			ult_t = 4.0
 			shield_time = maxf(shield_time, 4.0)
 			hex_spr.visible = true
-			_barrage_left = 24
+			_barrage_left = 36
 			_barrage_cd = 0.0
 			Game.sfx("sfx_05_shield_activate", -2, 0.04, position)
 		"sf04":
@@ -471,10 +488,17 @@ func _tick_ult(d: float) -> void:
 				bm.scale.y = maxf(1.0, position.y - 40.0) / 64.0
 			for s in [-1, 1]:
 				stage.beam_damage(position.x + s * 36.0, 30.0, position.y - 40.0, d)
+			_od_fx -= d
+			if _od_fx <= 0.0:
+				_od_fx = 0.06
+				var sx := position.x + (36.0 if randf() < 0.5 else -36.0)
+				var y1 := randf_range(40.0, position.y - 120.0)
+				stage.lightning(Vector2(sx, y1 + 140.0), Vector2(sx + randf_range(-50, 50), y1), Color(1.0, 0.75, 0.4), 4.0)
+				stage.scorch(Vector2(sx + randf_range(-14, 14), y1), randf_range(50.0, 80.0))
 		"barrage":
 			_barrage_cd -= d
 			while _barrage_left > 0 and _barrage_cd <= 0.0:
-				_barrage_cd += 0.05
+				_barrage_cd += 0.04
 				var s := 1 if _barrage_left % 2 == 0 else -1
 				_missile(Vector2(s * 34, 0), s * randf_range(20, 80), 4.0 + stage.L)
 				_barrage_left -= 1
@@ -524,11 +548,20 @@ func _tick_ult(d: float) -> void:
 		_end_ult()
 
 func _start_overdrive() -> void:
+	var add := CanvasItemMaterial.new()
+	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	for s in [-1, 1]:
 		var bm := Sprite2D.new()
 		bm.texture = Game.tex("beam")
 		bm.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 		bm.modulate = Color(1, 0.6, 0.25)
+		bm.material = add
+		var core := Sprite2D.new()
+		core.texture = Game.tex("beam")
+		core.modulate = Color(1, 1, 0.9)
+		core.scale = Vector2(0.4, 1.0)
+		core.material = add
+		bm.add_child(core)
 		bm.position = Vector2(s * 36, -400)
 		bm.show_behind_parent = false
 		add_child(bm)
@@ -554,8 +587,29 @@ func _start_overdrive() -> void:
 	flame_fx.show_behind_parent = false
 	add_child(flame_fx)
 	move_child(flame_fx, 0)
+	var lt: Node = stage.attach_light(self, Vector2(0, -120), Color(1.0, 0.55, 0.2), 1.6, 5.0)
+	get_tree().create_timer(4.0).timeout.connect(func():
+		if is_instance_valid(lt): lt.queue_free())
 
 func _start_constellation() -> void:
+	var star := Line2D.new()
+	star.width = 10.0
+	star.default_color = Color(0.9, 0.8, 1.0, 0.95)
+	var cm := CanvasItemMaterial.new()
+	cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	star.material = cm
+	for i in [0, 2, 4, 0, 1, 3, 5, 1]:
+		var a: float = -PI / 2 + i * TAU / 6
+		star.add_point(Vector2(cos(a), sin(a)) * 130.0)
+	star.position = position
+	star.scale = Vector2(0.2, 0.2)
+	stage.lay_fx.add_child(star)
+	var tw := star.create_tween()
+	tw.tween_property(star, "scale", Vector2(4.5, 4.5), 0.5).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(star, "rotation", 1.2, 0.5)
+	tw.parallel().tween_property(star, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(star.queue_free)
+	stage.flash_light(position, Color(0.85, 0.75, 1.0), 2.0, 7.0, 0.8)
 	funnel_lines = Line2D.new()
 	funnel_lines.width = 4.0
 	funnel_lines.show_behind_parent = false
@@ -586,7 +640,9 @@ func _end_ult() -> void:
 		ship.modulate = Color.WHITE
 		stage.slash_fx()
 		stage.hud.flash_white()
-		stage.shake = 18.0
+		stage.shake = 22.0
+		stage.hitstop(0.12)
+		stage.flash_light(Vector2(360, Game.H * 0.4), Color(0.5, 1.0, 0.55), 2.5, 12.0, 0.9)
 		stage.clear_enemy_bullets(10)
 		stage.damage_all(40.0 + stage.L * 4.0, 0.08)
 		Game.sfx("sfx_04_mega_bomb", 0, 0.04, position)
@@ -598,6 +654,17 @@ func _end_ult() -> void:
 		hole = null
 		var tw := h.create_tween()
 		tw.tween_property(h, "scale", Vector2(0.05, 0.05), 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		var hc := _hole_center()
+		var st = stage
+		tw.tween_callback(func():
+			st.hitstop(0.08)
+			st.hud.flash_white()
+			st.shake = 20.0
+			st.rays(hc, Color(0.75, 0.4, 1.0), 12)
+			st._ult_ring(hc, Color(0.8, 0.5, 1.0))
+			st.flash_light(hc, Color(0.8, 0.5, 1.0), 2.6, 10.0, 0.9)
+			st.damage_all(20.0 + st.L * 2.0, 0.04)
+			Game.sfx("sfx_04_mega_bomb", 0))
 		tw.tween_callback(h.queue_free)
 	ult_active = ""
 	stage.hud.refresh()
@@ -706,6 +773,8 @@ func _storm_strike() -> void:
 	else:
 		at = Vector2(randf_range(60, 660), randf_range(100, Game.H * 0.6))
 	stage.lightning(Vector2(at.x + randf_range(-80, 80), -20), at, Color(1.0, 0.9, 0.4), 9.0)
+	stage.lightning(Vector2(at.x + randf_range(-120, 120), -20), at, Color(1.0, 1.0, 0.85), 3.0)
+	stage.scorch(at, randf_range(70.0, 110.0))
 	stage._gravity_eat(at, 70.0)  # 落雷順便劈掉附近敵彈
 	stage.shake = maxf(stage.shake, 5.0)
 	Game.sfx("sfx_02_laser_lightning", -10, 0.07, at)
@@ -723,7 +792,26 @@ func _start_wall() -> void:
 		ln.add_point(Vector2(-360, 0))
 		ln.add_point(Vector2(360, 0))
 		wall.add_child(ln)
+	var sp := CPUParticles2D.new()
+	sp.texture = Game.tex("spark")
+	sp.amount = 60
+	sp.lifetime = 0.8
+	sp.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	sp.emission_rect_extents = Vector2(360, 6)
+	sp.direction = Vector2.UP
+	sp.spread = 20.0
+	sp.gravity = Vector2.ZERO
+	sp.initial_velocity_min = 60.0
+	sp.initial_velocity_max = 180.0
+	sp.scale_amount_min = 0.15
+	sp.scale_amount_max = 0.35
+	var g := Gradient.new()
+	g.set_color(0, Color(0.6, 1.0, 0.9, 1))
+	g.set_color(1, Color(0.8, 0.5, 1.0, 0))
+	sp.color_ramp = g
+	wall.add_child(sp)
 	add_child(wall)
+	stage.attach_light(wall, Vector2(360, 0), Color(0.4, 1.0, 0.85), 1.3, 8.0)
 
 func _wall_reflect() -> void:
 	var wy := position.y - 150.0
@@ -781,6 +869,7 @@ func _start_hole() -> void:
 	hole.add_child(fx)
 	hole.scale = Vector2(0.05, 0.05)
 	stage.lay_fx.add_child(hole)
+	stage.attach_light(hole, Vector2.ZERO, Color(0.7, 0.35, 1.0), 1.4, 6.0)
 	hole.create_tween().tween_property(hole, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	stage.shake = 14.0
 

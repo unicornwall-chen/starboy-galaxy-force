@@ -276,6 +276,38 @@ func flash_red() -> void:
 	red.color.a = 0.35
 	create_tween().tween_property(red, "color:a", 0.0, 0.4)
 
+## 招式結算：「18 HIT!!」＋分數，彈出後往上飄走
+func ult_result(hits: int, pts: int, col: Color) -> void:
+	var box := Control.new()
+	box.size = Vector2(720, 200)
+	box.position = Vector2(0, Game.H * 0.36)
+	box.pivot_offset = Vector2(360, 100)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(box)
+	var big := Game.label("%d HIT!!" % hits, 88, Color(1, 0.92, 0.45), 14)
+	big.size = Vector2(720, 110)
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big.add_theme_color_override("font_outline_color", col.darkened(0.55))
+	box.add_child(big)
+	var sc := Game.label("+%d" % pts, 44, Color.WHITE, 10)
+	sc.size = Vector2(720, 60)
+	sc.position.y = 110
+	sc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sc.add_theme_color_override("font_outline_color", col.darkened(0.55))
+	box.add_child(sc)
+	box.scale = Vector2(2.4, 2.4)
+	box.modulate.a = 0.0
+	box.rotation = -0.08
+	var tw := box.create_tween()
+	tw.tween_property(box, "modulate:a", 1.0, 0.08)
+	tw.parallel().tween_property(box, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(box, "rotation", 0.0, 0.25)
+	tw.tween_interval(0.7)
+	tw.tween_property(box, "position:y", box.position.y - 140.0, 0.45).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(box, "modulate:a", 0.0, 0.45)
+	tw.tween_callback(box.queue_free)
+	Game.sfx("sfx_15_ui_upgrade", -4)
+
 func flash_white() -> void:
 	white.color.a = 0.8
 	create_tween().tween_property(white, "color:a", 0.0, 0.6)

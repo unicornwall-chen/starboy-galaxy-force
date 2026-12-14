@@ -347,6 +347,7 @@ func _physics_process(d: float) -> void:
 	if boss and state in ["boss", "warning"]:
 		boss.tick(d)
 
+	_ult_window_tick(d)
 	if shake > 0.0:
 		shake = maxf(0.0, shake - 40.0 * d)
 		world.position = Vector2(randf_range(-shake, shake), randf_range(-shake, shake))
@@ -578,6 +579,9 @@ func _enemy_killed(e) -> void:
 		coop.on_kill(e)
 	e.dead = true
 	kills += 1
+	if ult_window > 0.0:
+		ult_hits += 1
+		_ult_kill_flash(e)
 	score += e.score
 	var big: bool = e.kind in ["gunship", "carrier", "miniboss"]
 	explode(e.position, 2.6 if e.kind == "miniboss" else (1.8 if big else 1.1), "sfx_09_explosion_boss" if e.kind == "miniboss" else "sfx_08_explosion_small")
@@ -678,16 +682,142 @@ func _player_hit() -> void:
 		get_tree().create_timer(1.6).timeout.connect(func(): _finish(false))
 	hud.refresh()
 
+const ULT_COL := {"sf01": Color(0.5, 0.8, 1.0), "sf02": Color(1.0, 0.45, 0.2), "sf03": Color(0.4, 1.0, 0.5),
+	"sf04": Color(0.85, 0.75, 1.0), "sf05": Color(1.0, 0.9, 0.35), "sf06": Color(0.45, 1.0, 0.55),
+	"sf07": Color(0.4, 1.0, 0.85), "sf08": Color(0.75, 0.4, 1.0)}
+var ult_busy := false
+var ult_window := 0.0
+var ult_hits := 0
+var ult_score0 := 0
+
+func ult_col() -> Color:
+	return ULT_COL.get(player.ship_id, Color(0.6, 0.85, 1.0))
+
+## 放招演出：慢動作蓄力（全場變暗、只剩戰機亮）→ 拉近 → 光環爆開＋拉遠＋震動 → 發動招式
 func use_ult() -> void:
-	if state in ["clear", "dead", "intro"]:
+	if state in ["clear", "dead", "intro"] or ult_busy or not player.can_ult():
 		return
+	ult_busy = true
+	var col := ult_col()
+	var base_ts := Engine.time_scale
+	player.invuln = maxf(player.invuln, 1.0)
+	Game.duck(-10.0, 1.8)
+	Game.sfx("sfx_15_ui_upgrade", -2, 0.0, player.position)
+	hud.ult_cutin()
+	# 聚光燈：以戰機為中心，其他地方暗下來
+	var spot := Sprite2D.new()
+	var gt := GradientTexture2D.new()
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	var g := Gradient.new()
+	g.set_color(0, Color(0, 0, 0, 0))
+	g.set_color(1, Color(0, 0, 0, 0.78))
+	g.set_offset(0, 0.04)
+	g.set_offset(1, 0.16)
+	gt.gradient = g
+	gt.width = 128
+	gt.height = 128
+	spot.texture = gt
+	spot.scale = Vector2(40, 40)
+	spot.position = player.position
+	spot.modulate.a = 0.0
+	add_child(spot)
+	spot.create_tween().tween_property(spot, "modulate:a", 1.0, 0.08)
+	# 吸入光粒子
+	var ch := CPUParticles2D.new()
+	ch.texture = Game.tex("spark")
+	ch.amount = 50
+	ch.lifetime = 0.35
+	ch.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE_SURFACE
+	ch.emission_sphere_radius = 190.0
+	ch.gravity = Vector2.ZERO
+	ch.radial_accel_min = -1600.0
+	ch.radial_accel_max = -1200.0
+	ch.scale_amount_min = 0.2
+	ch.scale_amount_max = 0.45
+	ch.color = col.lightened(0.3)
+	var cm := CanvasItemMaterial.new()
+	cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	ch.material = cm
+	ch.position = player.position
+	add_child(ch)
+	# 拉近
+	Engine.time_scale = base_ts * 0.15
+	var p0: Vector2 = player.position
+	var zt := create_tween().set_ignore_time_scale(true)
+	zt.tween_method(func(z: float): scale = Vector2(z, z); position = p0 * (1.0 - z), 1.0, 1.14, 0.38).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	await get_tree().create_timer(0.42, true, false, true).timeout
+	ch.emitting = false
+	ch.get_tree().create_timer(0.5, true, false, true).timeout.connect(ch.queue_free)
+	if not is_inside_tree() or state in ["clear", "dead"]:
+		Engine.time_scale = base_ts
+		scale = Vector2.ONE
+		position = Vector2.ZERO
+		spot.queue_free()
+		ult_busy = false
+		return
+	# 爆開：恢復速度、拉遠回彈、光環、震動
+	Engine.time_scale = base_ts
+	var zt2 := create_tween()
+	zt2.tween_method(func(z: float): scale = Vector2(z, z); position = player.position * (1.0 - z), 1.14, 0.95, 0.14).set_ease(Tween.EASE_OUT)
+	zt2.tween_method(func(z: float): scale = Vector2(z, z); position = player.position * (1.0 - z), 0.95, 1.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	spot.create_tween().tween_property(spot, "modulate:a", 0.0, 0.35)
+	spot.get_tree().create_timer(0.4).timeout.connect(spot.queue_free)
+	_ult_ring(player.position, col)
+	flash_light(player.position, col, 2.4, 8.0, 0.7)
+	shake = 16.0
+	ult_hits = 0
+	ult_score0 = score
 	if player.use_ult():
-		Game.duck(-10.0, 1.6)
-		flash_light(player.position + Vector2(0, -200), Color(0.75, 0.85, 1.0), 1.1, 7.0, 1.0)
-		hud.ult_cutin()
+		ult_window = maxf(player.ult_t, 0.9) + 0.7
 		hud.refresh()
 		if coop:
 			coop.send({"t": "ult"})
+	ult_busy = false
+
+func _ult_ring(at: Vector2, col: Color) -> void:
+	for k in 2:
+		var r := Sprite2D.new()
+		r.texture = Game.tex("vfx_mega_bomb_shockwave" if k == 0 else "ring")
+		r.modulate = col.lightened(0.4) if k == 0 else col
+		r.position = at
+		r.scale = Vector2(0.2, 0.2)
+		var cm := CanvasItemMaterial.new()
+		cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		r.material = cm
+		lay_fx.add_child(r)
+		var tw := r.create_tween().set_parallel()
+		tw.tween_property(r, "scale", Vector2(5.5, 5.5) if k == 0 else Vector2(4, 4), 0.45 + k * 0.1).set_ease(Tween.EASE_OUT)
+		tw.tween_property(r, "modulate:a", 0.0, 0.45 + k * 0.1)
+		tw.chain().tween_callback(r.queue_free)
+
+## 招式期間擊落的敵人：閃白殘影
+func _ult_kill_flash(e) -> void:
+	if not (e is Sprite2D) or e.texture == null:
+		return
+	var f := Sprite2D.new()
+	f.texture = e.texture
+	f.flip_h = e.flip_h
+	f.flip_v = e.flip_v
+	f.global_transform = e.global_transform
+	var cm := CanvasItemMaterial.new()
+	cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	f.material = cm
+	f.modulate = Color(1, 1, 1, 1)
+	lay_fx.add_child(f)
+	var tw := f.create_tween()
+	tw.tween_interval(0.08)
+	tw.tween_property(f, "scale", f.scale * 1.4, 0.18)
+	tw.parallel().tween_property(f, "modulate:a", 0.0, 0.18)
+	tw.tween_callback(f.queue_free)
+
+func _ult_window_tick(d: float) -> void:
+	if ult_window <= 0.0:
+		return
+	ult_window -= d
+	if ult_window <= 0.0 and ult_hits >= 2:
+		hud.ult_result(ult_hits, score - ult_score0, ult_col())
 
 # SF-01 MEGA STAR NOVA：電漿核彈飛到畫面中央引爆
 func ult_nova(from: Vector2) -> void:
@@ -705,12 +835,38 @@ func ult_nova(from: Vector2) -> void:
 	tw.parallel().tween_property(orb, "scale", Vector2(3.5, 3.5), 0.45)
 	tw.tween_callback(func():
 		orb.queue_free()
+		_nova_implode(center))
+
+# 引爆前一瞬間：光被吸進黑點
+func _nova_implode(center: Vector2) -> void:
+	var core := Sprite2D.new()
+	core.texture = Game.tex("dot")
+	core.modulate = Color(0, 0, 0.05, 1)
+	core.position = center
+	core.scale = Vector2(2, 2)
+	lay_fx.add_child(core)
+	var ring := Sprite2D.new()
+	ring.texture = Game.tex("ring")
+	ring.modulate = Color(0.6, 0.85, 1.0)
+	ring.position = center
+	ring.scale = Vector2(5, 5)
+	lay_fx.add_child(ring)
+	var tw := create_tween().set_parallel()
+	tw.tween_property(core, "scale", Vector2(14, 14), 0.22).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+	tw.tween_property(ring, "scale", Vector2(0.3, 0.3), 0.22).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(func():
+		core.queue_free()
+		ring.queue_free()
 		_nova_blast(center))
 
 func _nova_blast(center: Vector2) -> void:
 	Game.sfx("sfx_04_mega_bomb", 0)
 	hud.flash_white()
-	shake = 22.0
+	shake = 26.0
+	hitstop(0.09)
+	rays(center, Color(0.6, 0.85, 1.0), 16)
+	flash_light(center, Color(0.7, 0.9, 1.0), 3.0, 12.0, 1.2)
+	scorch(center, 260.0)
 	for k in 3:
 		var r := Sprite2D.new()
 		r.texture = Game.tex("ring" if k > 0 else "vfx_mega_bomb_shockwave")
@@ -724,6 +880,66 @@ func _nova_blast(center: Vector2) -> void:
 		tw.chain().tween_callback(r.queue_free)
 	clear_enemy_bullets(10)
 	damage_all(30.0 + L * 4.0, 0.08)
+
+# ===== 招式共用特效 =====
+var _hs_base := -1.0
+## 頓幀：全場短暫停住，打擊感
+func hitstop(dur: float) -> void:
+	if _hs_base < 0.0:
+		_hs_base = Engine.time_scale
+	Engine.time_scale = _hs_base * 0.05
+	await get_tree().create_timer(dur, true, false, true).timeout
+	if _hs_base > 0.0:
+		Engine.time_scale = _hs_base
+		_hs_base = -1.0
+
+## 放射光芒
+func rays(center: Vector2, col: Color, n: int) -> void:
+	var cm := CanvasItemMaterial.new()
+	cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	for k in n:
+		var a := TAU * k / n + randf_range(-0.12, 0.12)
+		var ln := Line2D.new()
+		ln.width = randf_range(18.0, 40.0)
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 0.95))
+		g.set_color(1, Color(col.r, col.g, col.b, 0.0))
+		ln.gradient = g
+		ln.add_point(Vector2.ZERO)
+		ln.add_point(Vector2(cos(a), sin(a)) * randf_range(700.0, 1100.0))
+		ln.position = center
+		ln.material = cm
+		ln.scale = Vector2(0.05, 0.05)
+		lay_fx.add_child(ln)
+		var tw := ln.create_tween()
+		tw.tween_property(ln, "scale", Vector2.ONE, 0.18).set_ease(Tween.EASE_OUT)
+		tw.tween_property(ln, "width", 0.0, 0.4)
+		tw.tween_callback(ln.queue_free)
+
+## 地面焦痕：跟著背景一起捲動
+func scorch(pos: Vector2, sz: float) -> void:
+	if lay_mid == null:
+		return
+	var sp := Sprite2D.new()
+	sp.texture = Game.tex("dot")
+	sp.modulate = Color(0.05, 0.03, 0.02, 0.45)
+	sp.scale = Vector2.ONE * sz / 16.0
+	sp.position = pos - Vector2(lay_mid.position.x, 0)
+	sp.set_meta("decal", true)
+	lay_mid.add_child(sp)
+	var glow := Sprite2D.new()
+	glow.texture = Game.tex("dot")
+	glow.modulate = Color(1.0, 0.5, 0.15, 0.6)
+	glow.scale = Vector2(0.5, 0.5)
+	var cm := CanvasItemMaterial.new()
+	cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	glow.material = cm
+	sp.add_child(glow)
+	var tw := sp.create_tween()
+	tw.tween_property(glow, "modulate:a", 0.0, 1.6)
+	tw.tween_interval(2.5)
+	tw.tween_property(sp, "modulate:a", 0.0, 1.5)
+	tw.tween_callback(sp.queue_free)
 
 func clear_enemy_bullets(score_each: int) -> void:
 	for b in ebullets:
@@ -1029,7 +1245,7 @@ func _autopilot(d: float) -> void:
 			if wave_t > 11.0 and player.can_ult() and not shots_taken.has("ult_used"):
 				shots_taken["ult_used"] = true
 				use_ult()
-				for k in [0.5, 1.6, 3.2]:
+				for k in [0.05, 0.4, 0.8, 1.6, 2.1, 3.2]:
 					var nm := "s3_ult_%.1f" % k
 					get_tree().create_timer(k, false).timeout.connect(func(): _shot(nm))
 			if wave_t > 16.0:
@@ -1319,11 +1535,16 @@ func _update_foreground(d: float) -> void:
 	if clouds:
 		clouds.region_rect.position.y -= 34.0 * d
 		clouds.position.x = -20.0 + bg_shift * 1.5
+	var slow := 1.0 if state != "boss" else 0.7
+	lay_mid.position.x = bg_shift * 1.6
+	for c in lay_mid.get_children():
+		if c.has_meta("decal"):
+			c.position.y += 95.0 * d
+			if c.position.y > Game.H + 200.0:
+				c.queue_free()
 	if fg_tex.is_empty():
 		return
-	var slow := 1.0 if state != "boss" else 0.7
 	lay_fg.position.x = bg_shift * 7.0
-	lay_mid.position.x = bg_shift * 1.6
 	for c in lay_fg.get_children():
 		c.position.y += c.get_meta("sp") * slow * d
 		c.rotation += c.get_meta("spin") * d
@@ -1334,6 +1555,8 @@ func _update_foreground(d: float) -> void:
 		if c.position.y > Game.H + 900.0:
 			c.queue_free()
 	for c in lay_mid.get_children():
+		if c.has_meta("decal"):
+			continue
 		c.position.y += c.get_meta("sp") * slow * d
 		c.rotation += c.get_meta("spin") * d
 		if c.position.y > Game.H + 300.0:
