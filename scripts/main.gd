@@ -46,6 +46,22 @@ func _ready() -> void:
 			get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/0_hangar.png")
 			get_tree().quit()
 			return
+		if a == "--titlegif":
+			goto_title()
+			DirAccess.make_dir_recursive_absolute("/tmp/sb_gif")
+			for n in 18:
+				await get_tree().create_timer(0.12).timeout
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_jpg("/tmp/sb_gif/t%02d.jpg" % n)
+			var tt = get_child(get_child_count() - 1)
+			if tt.has_method("_open_select"):
+				tt._open_select()
+				for n in 5:
+					await get_tree().create_timer(0.12).timeout
+					await RenderingServer.frame_post_draw
+					get_viewport().get_texture().get_image().save_jpg("/tmp/sb_gif/s%02d.jpg" % n)
+			get_tree().quit()
+			return
 		if a == "--titleshot":
 			goto_title()
 			await get_tree().create_timer(1.5).timeout

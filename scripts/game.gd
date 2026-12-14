@@ -364,30 +364,19 @@ func label(text: String, size: int, color := Color.WHITE, outline := 6) -> Label
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
+const Button3D := preload("res://scripts/button3d.gd")
+
 func button(text: String, gold := false, w := 420, h := 84, fs := 34) -> Button:
-	var b := Button.new()
+	var b: Button = Button3D.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(w, h)
 	b.size = Vector2(w, h)
 	b.add_theme_font_size_override("font_size", fs)
-	var top := Color(1.0, 0.78, 0.25) if gold else Color(0.16, 0.45, 0.85)
-	var border := Color(1.0, 0.93, 0.6) if gold else Color(0.45, 0.8, 1.0)
-	var fc := Color(0.2, 0.1, 0.0) if gold else Color.WHITE
-	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = top.darkened(0.25) if st == "pressed" else (top.lightened(0.1) if st == "hover" else top)
-		if st == "disabled":
-			sb.bg_color = Color(0.25, 0.28, 0.35)
-		sb.border_color = border
-		sb.set_border_width_all(4)
-		sb.set_corner_radius_all(16)
-		sb.shadow_color = Color(0, 0, 0, 0.45)
-		sb.shadow_size = 6
-		b.add_theme_stylebox_override(st, sb)
-	b.add_theme_color_override("font_color", fc)
-	b.add_theme_color_override("font_hover_color", fc)
-	b.add_theme_color_override("font_pressed_color", fc)
-	b.add_theme_color_override("font_focus_color", fc)
+	b.gold = gold
+	b.shine = gold
+	b.base_col = Color(1.0, 0.74, 0.2) if gold else Color(0.16, 0.45, 0.85)
+	b.edge_col = Color(1.0, 0.93, 0.6) if gold else Color(0.45, 0.8, 1.0)
+	b.text_col = Color(0.25, 0.12, 0.0) if gold else Color.WHITE
 	b.pressed.connect(func(): sfx("sfx_14_ui_click", -4))
 	return b
 

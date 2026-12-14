@@ -208,6 +208,9 @@ func _shop_button(txt: String) -> Button:
 	return b
 
 func _style_selected(b: Button, on: bool) -> void:
+	if b.has_method("set_selected"):
+		b.set_selected(on)
+		return
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.05, 0.12, 0.25, 0.9) if not on else Color(0.3, 0.22, 0.05, 0.95)
 	sb.border_color = Color(1, 0.85, 0.3) if on else Color(0.35, 0.55, 0.8)
