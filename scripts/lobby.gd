@@ -17,6 +17,8 @@ func _ready() -> void:
 	my.pilot = Game.pilot
 	my.ship = Game.ship
 	stage_i = clampi(Game.unlocked - 1, 0, Game.STAGES.size() - 1)
+	if Game.autotest > 0:
+		stage_i = Game.autotest - 1   # 自動測試：直接打指定關卡
 	var bg := TextureRect.new()
 	bg.texture = Game.bg_tex("bg_stage_07_tempest_gas_giant")
 	bg.size = Vector2(720, Game.H)

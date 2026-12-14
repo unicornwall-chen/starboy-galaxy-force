@@ -1,0 +1,117 @@
+{
+ "parts": {
+  "back": {
+   "pivot": [
+    0.0,
+    0.0
+   ],
+   "offset": [
+    -239.4,
+    -232.5
+   ]
+  },
+  "body": {
+   "pivot": [
+    0.0,
+    0.0
+   ],
+   "offset": [
+    -260.8,
+    -221.0
+   ]
+  },
+  "core": {
+   "pivot": [
+    0.0,
+    -66.8
+   ],
+   "offset": [
+    -74.7,
+    -60.9
+   ]
+  },
+  "turret_1": {
+   "pivot": [
+    -134.1,
+    -71.2
+   ],
+   "offset": [
+    -44.9,
+    -41.7
+   ]
+  },
+  "turret_2": {
+   "pivot": [
+    -131.9,
+    46.5
+   ],
+   "offset": [
+    -49.2,
+    -46.8
+   ]
+  },
+  "turret_3": {
+   "pivot": [
+    131.9,
+    46.7
+   ],
+   "offset": [
+    -49.2,
+    -46.7
+   ]
+  },
+  "turret_4": {
+   "pivot": [
+    134.1,
+    -70.8
+   ],
+   "offset": [
+    -44.9,
+    -41.8
+   ]
+  }
+ },
+ "order": [
+  "back",
+  "body",
+  "core",
+  "turret_1",
+  "turret_2",
+  "turret_3",
+  "turret_4"
+ ],
+ "roles": {
+  "back": [
+   "body",
+   0
+  ],
+  "body": [
+   "body",
+   0
+  ],
+  "core": [
+   "core",
+   0
+  ],
+  "turret_1": [
+   "turret",
+   -1
+  ],
+  "turret_2": [
+   "turret",
+   -1
+  ],
+  "turret_3": [
+   "turret",
+   1
+  ],
+  "turret_4": [
+   "turret",
+   1
+  ]
+ },
+ "content": [
+  520,
+  464
+ ]
+}

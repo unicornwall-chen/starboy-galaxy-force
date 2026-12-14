@@ -39,6 +39,9 @@ const RIGS := {
 	"boss_05_inferno_phoenix": preload("res://scripts/rigs/boss05_rig.gd"),
 	"boss_06_gemini_dreadnought": preload("res://scripts/rigs/boss06_rig.gd"),
 	"boss_07_tempest_carrier": preload("res://scripts/rigs/boss07_rig.gd"),
+	"boss_08_phantom_eye": preload("res://scripts/rigs/boss08_rig.gd"),
+	"boss_09_judgment_bastion": preload("res://scripts/rigs/boss09_rig.gd"),
+	"boss_10_emperor_omega": preload("res://scripts/rigs/boss10_rig.gd"),
 }
 const PATTERNS := ["fan", "ring", "spiral", "rain"]
 # 各魔王招式輪替表（依設計總表的 Signature Attack；前兩招是專屬武裝）
@@ -138,7 +141,15 @@ func setup(st, texname: String) -> void:
 	radius = minf(content_size.x, content_size.y) * sc * 0.36
 	max_hp = 1000.0 + stage.L * 320.0
 	hp = max_hp
-	for pt in PARTS.get(texname, []):
+	# 有骨架的魔王：小眼睛／砲塔本身就是可以打爆的部位
+	var rig_parts: Array = []
+	for n in rig:
+		if String(rig[n].get_meta("role")) in ["eye", "turret"]:
+			rig_parts.append(n)
+	for n in rig_parts:
+		parts.append({"off": rig[n].position * base_scale, "r": 30.0 if String(rig[n].get_meta("role")) == "eye" else 36.0,
+			"hp": max_hp * 0.06, "alive": true, "spr": rig[n], "name": n})
+	for pt in ([] if not rig_parts.is_empty() else PARTS.get(texname, [])):
 		var spr := Sprite2D.new()
 		spr.texture = Game.tex("spark")
 		spr.modulate = Color(1, 0.3, 0.5, 0.9) if texname.contains("phantom") else Color(1, 0.55, 0.1, 0.9)
@@ -224,9 +235,9 @@ func _anim_rig(d: float) -> void:
 				pv.rotation = -side * (fold + flap)
 			"fin":
 				pv.rotation = -side * (fold * 0.6 + sin(t * sp * 1.3 + ph) * amp * 0.8)
-			"cannon", "head":
+			"cannon", "head", "turret":
 				# 砲塔、頭部轉向瞄準最近的玩家（貼圖朝下 = 角度 PI/2）
-				var lim := 0.6 if String(pv.get_meta("role")) == "cannon" else 0.3
+				var lim := 0.3 if String(pv.get_meta("role")) == "head" else 0.6
 				var want := 0.0
 				if stage.player.alive or stage.mate:
 					want = (stage.target_pos(pv.global_position) - pv.global_position).angle() - PI / 2 - rotation
@@ -244,6 +255,20 @@ func _anim_rig(d: float) -> void:
 				pv.rotation = sin(t * 1.8) * 0.1 - tilt * 0.18
 			"core":
 				core_node = pv
+			"tentacle":
+				# 觸手：慢慢蠕動，各自錯開
+				pv.rotation = -side * (fold * 0.5 + sin(t * 2.2 + ph) * 0.13)
+			"lid":
+				# 眼皮外殼：每隔幾秒眨一下
+				var bl := fposmod(t + 0.3, 3.4)
+				pv.scale = Vector2(1.0, 1.0 - 0.12 * maxf(0.0, sin(bl * PI / 0.35)) if bl < 0.35 else 1.0)
+			"eye":
+				# 小眼睛：在原位附近漂浮
+				pv.position = pv.get_meta("base") + Vector2(cos(t * 2.0 + ph), sin(t * 2.6 + ph)) * 6.0
+				pv.scale = Vector2.ONE * (1.0 + 0.06 * sin(t * 5.0 + ph))
+			"arm":
+				# 光劍手臂：緩慢擺動，攻擊時大幅揮動
+				pv.rotation = -side * (sin(t * 1.2 + ph) * 0.07 + recoil * 0.35)
 			"ship":
 				# 雙子艦：兩艘交錯上下浮動
 				pv.position = pv.get_meta("base") + Vector2(0, sin(t * 1.6 + (PI if side > 0 else 0.0)) * 3.0)
@@ -374,12 +399,15 @@ func tick(d: float) -> void:
 
 func _exit_tree() -> void:
 	for pt in parts:
-		if is_instance_valid(pt.spr):
+		if is_instance_valid(pt.spr) and not pt.has("name"):
 			pt.spr.queue_free()
 
 func _update_parts() -> void:
 	for pt in parts:
-		if pt.alive:
+		if pt.alive and pt.has("name"):
+			if is_instance_valid(pt.spr):
+				pt.off = pt.spr.global_position - position
+		elif pt.alive:
 			pt.spr.position = position + pt.off
 			pt.spr.scale = Vector2.ONE * (0.8 + 0.15 * sin(t * 8.0))
 
@@ -400,11 +428,19 @@ func damage_part(pt: Dictionary, v: float) -> bool:
 	if flash <= 0.0:
 		flash = 0.18
 	if pt.hp <= 0.0 and pt.alive:
-		pt.alive = false
-		pt.spr.queue_free()
+		kill_part(pt)
 		hp -= max_hp * 0.03
 		return true
 	return false
+
+# 部位被打爆：拿掉圖（骨架零件也一併從清單移除）
+func kill_part(pt: Dictionary) -> void:
+	pt.alive = false
+	if pt.has("name"):
+		rig.erase(pt.name)
+		rig_spr.erase(pt.name)
+	if is_instance_valid(pt.spr):
+		pt.spr.queue_free()
 
 func aim_at(from: Vector2) -> Vector2:
 	return (stage.target_pos(from) - from).normalized()

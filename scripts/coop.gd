@@ -317,9 +317,9 @@ func _apply_boss(bo: Dictionary) -> void:
 	for i in b.parts.size():
 		var pt: Dictionary = b.parts[i]
 		if pt.alive and not (int(bo.pm) >> i) & 1:
-			pt.alive = false
-			pt.spr.queue_free()
-			stage.explode(b.position + pt.off, 1.6, "sfx_09_explosion_boss")
+			var at: Vector2 = b.position + pt.off
+			b.kill_part(pt)
+			stage.explode(at, 1.6, "sfx_09_explosion_boss")
 	if stage.state == "boss":
 		stage.hud.set_boss_hp(b.hp / b.max_hp)
 

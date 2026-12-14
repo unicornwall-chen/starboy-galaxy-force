@@ -942,6 +942,11 @@ func _unhandled_input(ev: InputEvent) -> void:
 func _autopilot(d: float) -> void:
 	if not player.alive:
 		return
+	if state == "warning":
+		for k in [["w1_alarm", 0.6], ["w2_alarm", 1.0]]:
+			if state_t > k[1] and not shots_taken.has(k[0]):
+				shots_taken[k[0]] = true
+				_shot(k[0])
 	var tx := 360.0 + sin(play_time * 0.9) * 220.0
 	if boss:
 		tx = boss.position.x + sin(play_time * 2.0) * 60.0

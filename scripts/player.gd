@@ -560,8 +560,8 @@ func _start_constellation() -> void:
 	move_child(funnel_lines, 0)
 	for i in 6:
 		var f := Sprite2D.new()
-		f.texture = Game.tex("prism_drone")
-		f.scale = Vector2(0.8, 0.8)
+		f.texture = Game.tex("wing_sf04")
+		f.scale = Vector2(0.55, 0.55)
 		add_child(f)
 		funnels.append(f)
 

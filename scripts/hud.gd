@@ -29,6 +29,7 @@ var edge_tw: Tween
 var pause_panel: Control
 var center_l: Label
 var _low_t := 0.0
+var alarm_frame: Control
 var mate_l: Label
 
 const HP_W := 300.0
@@ -321,6 +322,24 @@ func pow_popup(up: bool) -> void:
 
 # ---------- 絕招發動：駕駛員插畫條 ----------
 func ult_cutin() -> void:
+	# 絕招卡：從右邊斜斜滑進來，再淡出
+	var card := TextureRect.new()
+	card.texture = Game.card_tex(Game.ship_def().card)
+	card.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	card.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	card.size = Vector2(360, 640)
+	card.pivot_offset = card.size / 2.0
+	card.position = Vector2(760, Game.H * 0.5 - 320)
+	card.rotation = 0.08
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(card)
+	var ctw := create_tween()
+	ctw.tween_property(card, "position:x", 330.0, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	ctw.parallel().tween_property(card, "rotation", 0.03, 0.2)
+	ctw.tween_property(card, "scale", Vector2(1.04, 1.04), 0.5)
+	ctw.tween_property(card, "modulate:a", 0.0, 0.2)
+	ctw.parallel().tween_property(card, "position:x", 420.0, 0.2)
+	ctw.tween_callback(card.queue_free)
 	var band := Panel.new()
 	band.size = Vector2(760, 150)
 	band.position = Vector2(760, Game.H * 0.5 - 75)
@@ -366,15 +385,21 @@ func hide_boss_bar() -> void:
 	boss_box.visible = false
 
 func edge_alarm(on: bool) -> void:
+	if alarm_frame == null:
+		alarm_frame = preload("res://scripts/alarm_frame.gd").new()
+		alarm_frame.size = Vector2(720, Game.H)
+		root.add_child(alarm_frame)
+	alarm_frame.size = Vector2(720, Game.H)
+	alarm_frame.set_on(on)
 	if edge_tw:
 		edge_tw.kill()
 	if on:
 		edge_tw = create_tween().set_loops()
 		for e in edges:
-			edge_tw.parallel().tween_property(e, "color:a", 0.75, 0.25)
+			edge_tw.parallel().tween_property(e, "color:a", 0.45, 0.25)
 		edge_tw.chain().tween_interval(0.01)
 		for e in edges:
-			edge_tw.parallel().tween_property(e, "color:a", 0.15, 0.25)
+			edge_tw.parallel().tween_property(e, "color:a", 0.1, 0.25)
 	else:
 		for e in edges:
 			create_tween().tween_property(e, "color:a", 0.0, 0.4)
