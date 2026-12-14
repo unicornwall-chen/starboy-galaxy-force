@@ -13,7 +13,11 @@ const CoopScript = preload("res://scripts/coop.gd")
 var main
 var stage_index := 0
 var lay_fg: Node2D
+var lay_mid: Node2D
+var clouds: Sprite2D
 var fg_tex: Array = []
+var fg_blur: Array = []
+var mid_t := 1.0
 var fg_t := 3.0
 var L := 0
 var data: Dictionary
@@ -90,6 +94,9 @@ func _ready() -> void:
 	add_child(bg)
 	_add_starfield()
 	_add_dust()
+	_add_cloud_shadows()
+	lay_mid = Node2D.new()
+	add_child(lay_mid)
 	lay_shadow = Node2D.new()
 	add_child(lay_shadow)
 
@@ -130,6 +137,7 @@ func _ready() -> void:
 
 	_add_foreground()
 	_add_near_dust()
+	_add_vignette()
 	hud = HudScript.new()
 	hud.stage = self
 	add_child(hud)
@@ -152,6 +160,15 @@ func _ready() -> void:
 	tw.tween_property(player, "position:y", Game.H - 220.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if Game.autotest > 0:
 		Engine.time_scale = 2.0
+	if OS.get_environment("SB_FRAMES") != "":
+		_dump_frames()
+
+func _dump_frames() -> void:
+	DirAccess.make_dir_recursive_absolute("/tmp/sb_gif")
+	for n in 60:
+		await get_tree().create_timer(0.5).timeout
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_jpg("/tmp/sb_gif/f%02d.jpg" % n)
 
 func _add_starfield() -> void:
 	var p := CPUParticles2D.new()
@@ -1241,7 +1258,9 @@ func _add_dust() -> void:
 	dust_mid = _dust(22, 520.0, 0.18, 0.4, Color(c.r, c.g, c.b, 0.35))
 	add_child(dust_mid)
 
-# 前景層：靠近鏡頭的大物件（太空站骨架、岩石…），比背景快約 3 倍掠過，貼著畫面左右兩側
+# ── 地圖景深 ──
+# 遠：背景圖 ＞ 雲影（慢慢飄過地面的大片陰影）＞ 中景漂流物（小、暗、有投影，在敵機下面）
+# 近：前景物件（大、模糊、很快，經過玩家附近會自動變透明）＞ 暗角
 func _add_foreground() -> void:
 	lay_fg = Node2D.new()
 	add_child(lay_fg)
@@ -1249,32 +1268,121 @@ func _add_foreground() -> void:
 		var path := "res://assets/fg/fg_s%02d_%s.png" % [stage_index + 1, k]
 		if ResourceLoader.exists(path):
 			fg_tex.append(load(path))
+			fg_blur.append(load(path.replace(".png", "_blur.png")))
+
+func _add_cloud_shadows() -> void:
+	var n := FastNoiseLite.new()
+	n.seed = 77 + stage_index
+	n.frequency = 0.012
+	n.fractal_octaves = 3
+	var nt := NoiseTexture2D.new()
+	nt.width = 256
+	nt.height = 256
+	nt.seamless = true
+	nt.noise = n
+	var g := Gradient.new()
+	g.set_color(0, Color(0, 0, 0, 1))
+	g.set_color(1, Color(0, 0, 0, 0))
+	g.set_offset(0, 0.32)
+	g.set_offset(1, 0.6)
+	nt.color_ramp = g
+	clouds = Sprite2D.new()
+	clouds.texture = nt
+	clouds.centered = false
+	clouds.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	clouds.region_enabled = true
+	clouds.scale = Vector2(4, 4)
+	clouds.region_rect = Rect2(0, 0, 200, Game.H / 4.0 + 10)
+	clouds.position = Vector2(-20, 0)
+	clouds.modulate = Color(1, 1, 1, 0.24)
+	add_child(clouds)
+
+func _add_vignette() -> void:
+	var gt := GradientTexture2D.new()
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.05, 0.5)
+	var g := Gradient.new()
+	g.set_color(0, Color(0, 0, 0, 0))
+	g.set_color(1, Color(0, 0, 0, 0.55))
+	g.set_offset(0, 0.55)
+	gt.gradient = g
+	gt.width = 128
+	gt.height = 128
+	var v := Sprite2D.new()
+	v.texture = gt
+	v.centered = false
+	v.scale = Vector2(720.0 / 128.0, Game.H / 128.0)
+	add_child(v)
 
 func _update_foreground(d: float) -> void:
+	if clouds:
+		clouds.region_rect.position.y -= 34.0 * d
+		clouds.position.x = -20.0 + bg_shift * 1.5
 	if fg_tex.is_empty():
 		return
-	var sp := 270.0 if state != "boss" else 180.0
+	var slow := 1.0 if state != "boss" else 0.7
 	lay_fg.position.x = bg_shift * 7.0
+	lay_mid.position.x = bg_shift * 1.6
 	for c in lay_fg.get_children():
-		c.position.y += sp * d
+		c.position.y += c.get_meta("sp") * slow * d
 		c.rotation += c.get_meta("spin") * d
-		if c.position.y > Game.H + 600.0:
+		# 經過玩家附近變透明，不擋視線
+		var near: bool = (c.global_position - player.global_position).length() < float(c.get_meta("r"))
+		var a0: float = c.get_meta("a")
+		c.modulate.a = move_toward(c.modulate.a, a0 * (0.35 if near else 1.0), 3.0 * d)
+		if c.position.y > Game.H + 900.0:
 			c.queue_free()
-	fg_t -= d
-	if fg_t > 0.0 or state in ["clear", "dead", "result"]:
+	for c in lay_mid.get_children():
+		c.position.y += c.get_meta("sp") * slow * d
+		c.rotation += c.get_meta("spin") * d
+		if c.position.y > Game.H + 300.0:
+			c.queue_free()
+	if state in ["clear", "dead", "result"]:
 		return
-	fg_t = randf_range(5.0, 9.0)
+	# 中景漂流物
+	mid_t -= d
+	if mid_t <= 0.0:
+		mid_t = randf_range(2.2, 4.5)
+		var m := Sprite2D.new()
+		m.texture = fg_tex[randi() % fg_tex.size()]
+		m.scale = Vector2.ONE * randf_range(150.0, 240.0) / m.texture.get_width()
+		m.rotation = randf() * TAU
+		m.flip_h = randf() < 0.5
+		m.position = Vector2(randf_range(40.0, 680.0), -200.0)
+		m.set_meta("sp", randf_range(140.0, 180.0))
+		m.set_meta("spin", randf_range(-0.25, 0.25))
+		m.modulate = bg_base.lerp(Color(0.62, 0.64, 0.75), 0.6)
+		lay_mid.add_child(m)
+		add_shadow(m, 26.0)
+	# 近景：兩種 ─ 貼邊滑過（清楚）／橫越全畫面（大、模糊、極快，像鏡頭前飛過）
+	fg_t -= d
+	if fg_t > 0.0:
+		return
+	fg_t = randf_range(4.5, 8.0)
+	var k := randi() % fg_tex.size()
 	var sp2 := Sprite2D.new()
-	sp2.texture = fg_tex[randi() % fg_tex.size()]
-	var w := sp2.texture.get_width()
-	sp2.scale = Vector2.ONE * randf_range(560.0, 700.0) / w
+	if randf() < 0.45:
+		sp2.texture = fg_blur[k]
+		sp2.scale = Vector2.ONE * randf_range(900.0, 1200.0) / sp2.texture.get_width()
+		sp2.rotation = randf_range(-0.5, 0.5) + (PI if randf() < 0.5 else 0.0)
+		sp2.position = Vector2(randf_range(120.0, 600.0), -800.0)
+		sp2.set_meta("sp", randf_range(620.0, 780.0))
+		sp2.set_meta("a", 0.8)
+		sp2.set_meta("r", 420.0)
+		sp2.modulate = Color(0.55, 0.56, 0.66, 0.8)
+	else:
+		sp2.texture = fg_tex[k]
+		sp2.scale = Vector2.ONE * randf_range(560.0, 700.0) / sp2.texture.get_width()
+		var left := randf() < 0.5
+		sp2.rotation = randf_range(1.15, 1.5) * (1.0 if left else -1.0) + (PI if randf() < 0.5 else 0.0)
+		sp2.position = Vector2(randf_range(-80.0, 60.0) if left else randf_range(660.0, 800.0), -560.0)
+		sp2.set_meta("sp", 270.0)
+		sp2.set_meta("a", 0.9)
+		sp2.set_meta("r", 260.0)
+		sp2.modulate = Color(0.78, 0.8, 0.9, 0.9)
 	sp2.flip_h = randf() < 0.5
-	var left := randf() < 0.5
-	# 斜放、一半在畫面外，避免擋住中間戰場
-	sp2.rotation = randf_range(1.15, 1.5) * (1.0 if left else -1.0) + (PI if randf() < 0.5 else 0.0)
-	sp2.position = Vector2(randf_range(-80.0, 60.0) if left else randf_range(660.0, 800.0), -560.0)
 	sp2.set_meta("spin", randf_range(-0.06, 0.06))
-	sp2.modulate = Color(0.78, 0.8, 0.9, 0.86)
 	lay_fg.add_child(sp2)
 
 # 近景：大而淡的光斑，從飛機前面快速掠過（畫在所有東西上面）
