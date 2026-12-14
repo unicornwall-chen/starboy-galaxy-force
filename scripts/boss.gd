@@ -212,6 +212,7 @@ func _build_rig(R) -> void:
 		sp.position = d.offset
 		sp.material = material
 		pv.add_child(sp)
+		stage.add_shadow(sp, 60.0)
 		rig[n] = pv
 		rig_spr[n] = sp
 		k += 1

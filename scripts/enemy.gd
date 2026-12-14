@@ -45,6 +45,7 @@ func setup(st, k: String, pos: Vector2, params := {}) -> void:
 	radius = d.r
 	position = pos
 	fire_t = randf_range(0.6, 1.4)
+	stage.add_shadow(self, 44.0 if k in ["gunship", "carrier", "miniboss"] else 32.0)
 	if not p.has("x0"):
 		p["x0"] = pos.x
 

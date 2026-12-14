@@ -86,6 +86,7 @@ func _ready() -> void:
 	for side in [-1, 1]:
 		var w := Sprite2D.new()
 		w.texture = Game.tex(def.wing)
+		stage.add_shadow(w, 34.0)
 		if def.wing == "wingman":
 			w.scale = Vector2(0.6, 0.6)
 			# 原圖機鼻朝右上，轉成朝上；左側那台左右鏡像
@@ -111,6 +112,8 @@ func _ready() -> void:
 	ship.scale = Vector2(ship_scale, ship_scale)
 	ship.flip_v = def.flip  # SF-01 原圖機鼻朝下，翻成朝上
 	add_child(ship)
+	stage.add_shadow(ship, 44.0)
+	stage.attach_light(self, Vector2(0, 58), Color(0.45, 0.75, 1.0), 0.6, 1.7)   # 引擎光照在地面上
 	if ship_id == "sf07":
 		# 機頭正面小護盾
 		nose_spr = Sprite2D.new()

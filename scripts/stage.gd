@@ -17,6 +17,12 @@ var data: Dictionary
 
 var bg: Sprite2D
 var bg_off := 0.0
+var bg_shift := 0.0        # 視差：背景跟著玩家反方向微移
+var lay_shadow: Node2D     # 投影層（背景上方、飛行物下方）
+var dust_mid: CPUParticles2D
+var dust_near: CPUParticles2D
+var _lights := 0
+const BG_ZOOM := 1.06
 var world: Node2D
 var lay_enemy: Node2D
 var lay_pick: Node2D
@@ -65,14 +71,24 @@ func _ready() -> void:
 	rng.seed = 1000 + stage_index
 
 	bg = Sprite2D.new()
-	bg.texture = Game.bg_tex(data.bg)
+	# 背景＋法線貼圖：爆炸、引擎的光照到地形時會有立體明暗
+	var ct := CanvasTexture.new()
+	ct.diffuse_texture = Game.bg_tex(data.bg)
+	ct.normal_texture = load("res://assets/bg/%s_n.jpg" % data.bg)
+	bg.texture = ct
 	bg.centered = false
 	bg.region_enabled = true
 	bg.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
-	bg.region_rect = Rect2(0, 0, 720, Game.H)
+	bg.scale = Vector2(BG_ZOOM, BG_ZOOM)   # 稍微放大，左右視差平移時不會露邊
+	bg.position = Vector2(-360.0 * (BG_ZOOM - 1.0), 0)
+	bg.region_rect = Rect2(0, 0, 720, Game.H / BG_ZOOM)
 	bg.modulate = bg_base
+	bg.light_mask = 2
 	add_child(bg)
 	_add_starfield()
+	_add_dust()
+	lay_shadow = Node2D.new()
+	add_child(lay_shadow)
 
 	world = Node2D.new()
 	add_child(world)
@@ -109,6 +125,7 @@ func _ready() -> void:
 	lay_eb = Node2D.new(); world.add_child(lay_eb)
 	lay_fx = Node2D.new(); world.add_child(lay_fx)
 
+	_add_near_dust()
 	hud = HudScript.new()
 	hud.stage = self
 	add_child(hud)
@@ -231,7 +248,12 @@ func _physics_process(d: float) -> void:
 	if state in ["play", "warning", "boss", "boss_dying"]:
 		play_time += d
 	bg_off -= (90.0 if state != "boss" else 60.0) * d
-	bg.region_rect = Rect2(0, bg_off, 720, Game.H)
+	bg.region_rect = Rect2(0, bg_off, 720, Game.H / BG_ZOOM)
+	# 視差：玩家往右，背景往左一點；近景粒子動得比較多
+	bg_shift = lerpf(bg_shift, -(player.position.x - 360.0) * 0.06, 4.0 * d)
+	bg.position.x = -360.0 * (BG_ZOOM - 1.0) + bg_shift
+	dust_mid.position.x = 360.0 + bg_shift * 2.0
+	dust_near.position.x = 360.0 + bg_shift * 5.0
 
 	match state:
 		"intro":
@@ -639,6 +661,7 @@ func use_ult() -> void:
 		return
 	if player.use_ult():
 		Game.duck(-10.0, 1.6)
+		flash_light(player.position + Vector2(0, -200), Color(0.75, 0.85, 1.0), 1.1, 7.0, 1.0)
 		hud.ult_cutin()
 		hud.refresh()
 		if coop:
@@ -821,6 +844,7 @@ func _collect(kind: String) -> void:
 
 # ---------- 特效 ----------
 func explode(pos: Vector2, sc := 1.0, sound := "sfx_08_explosion_small") -> void:
+	flash_light(pos, Color(1.0, 0.62, 0.3), 0.7 + 0.35 * sc, 1.0 + 0.9 * sc, 0.35 + 0.12 * sc)
 	var a := AnimatedSprite2D.new()
 	a.sprite_frames = Game.explosion_frames
 	a.position = pos
@@ -1095,6 +1119,7 @@ func lightning(a: Vector2, b: Vector2, col := Color(0.65, 0.85, 1.0), w := 5.0) 
 	core.default_color = Color(1, 1, 1, 0.95)
 	ln.add_child(core)
 	lay_fx.add_child(ln)
+	flash_light(b, col, 0.8, 1.3, 0.2)
 	var tw := ln.create_tween()
 	tw.tween_property(ln, "modulate:a", 0.0, 0.18)
 	tw.tween_callback(ln.queue_free)
@@ -1175,3 +1200,93 @@ func slash_fx() -> void:
 		tw.tween_property(ln, "scale:x", 1.0, 0.08)
 		tw.tween_property(ln, "width", 0.0, 0.3)
 		tw.tween_callback(ln.queue_free)
+
+
+# ================= 立體感：投影、視差粒子、光照 =================
+func add_shadow(src: Sprite2D, h: float) -> void:
+	if lay_shadow == null:
+		return
+	var sh := preload("res://scripts/shadow.gd").new()
+	sh.src = src
+	sh.h = h
+	lay_shadow.add_child(sh)
+
+func _dust(amount: int, speed: float, sc0: float, sc1: float, col: Color) -> CPUParticles2D:
+	var p := CPUParticles2D.new()
+	p.texture = Game.tex("spark")
+	p.amount = amount
+	p.lifetime = (Game.H + 200.0) / speed
+	p.preprocess = p.lifetime
+	p.position = Vector2(360, -60)
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	p.emission_rect_extents = Vector2(400, 10)
+	p.direction = Vector2.DOWN
+	p.spread = 0.0
+	p.gravity = Vector2.ZERO
+	p.initial_velocity_min = speed * 0.85
+	p.initial_velocity_max = speed * 1.15
+	p.scale_amount_min = sc0
+	p.scale_amount_max = sc1
+	p.color = col
+	return p
+
+# 中景：小碎屑，比背景快
+func _add_dust() -> void:
+	var c: Color = bg_base.lightened(0.5)
+	dust_mid = _dust(22, 520.0, 0.18, 0.4, Color(c.r, c.g, c.b, 0.35))
+	add_child(dust_mid)
+
+# 近景：大而淡的光斑，從飛機前面快速掠過（畫在所有東西上面）
+func _add_near_dust() -> void:
+	dust_near = _dust(5, 1500.0, 2.2, 3.6, Color(0.75, 0.85, 1.0, 0.07))
+	add_child(dust_near)
+
+## 地形閃光：只照亮背景（配合法線貼圖有明暗）
+func flash_light(pos: Vector2, col: Color, energy: float, size: float, dur: float) -> void:
+	if _lights >= 6:
+		return
+	_lights += 1
+	var l := PointLight2D.new()
+	l.texture = _light_tex()
+	l.texture_scale = size
+	l.color = col
+	l.energy = energy
+	l.height = 70.0
+	l.range_item_cull_mask = 2
+	l.blend_mode = Light2D.BLEND_MODE_ADD
+	l.position = pos
+	add_child(l)
+	var tw := l.create_tween()
+	tw.tween_property(l, "energy", 0.0, dur).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		_lights -= 1
+		l.queue_free())
+
+var _ltex: Texture2D
+func _light_tex() -> Texture2D:
+	if _ltex == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.0, 0.5)
+		gt.width = 128
+		gt.height = 128
+		_ltex = gt
+	return _ltex
+
+## 持續的小光源（戰機引擎、魔王核心），跟著節點走
+func attach_light(node: Node2D, off: Vector2, col: Color, energy: float, size: float) -> PointLight2D:
+	var l := PointLight2D.new()
+	l.texture = _light_tex()
+	l.texture_scale = size
+	l.color = col
+	l.energy = energy
+	l.height = 70.0
+	l.range_item_cull_mask = 2
+	l.position = off
+	node.add_child(l)
+	return l
