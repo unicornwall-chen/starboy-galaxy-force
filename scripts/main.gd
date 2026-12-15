@@ -5,6 +5,7 @@ const TitleScript = preload("res://scripts/title.gd")
 const StageScript = preload("res://scripts/stage.gd")
 const HangarScript = preload("res://scripts/hangar.gd")
 const LobbyScript = preload("res://scripts/lobby.gd")
+const SplashScript = preload("res://scripts/walldy_splash.gd")
 
 var current: Node = null
 var lobby_shot := false
@@ -44,6 +45,18 @@ func _ready() -> void:
 			await get_tree().create_timer(1.5).timeout
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/0_hangar.png")
+			get_tree().quit()
+			return
+		if a == "--splashshot":   # 開機動畫截圖（固定時間點）
+			goto_splash()
+			current.frozen = true
+			DirAccess.make_dir_recursive_absolute("/tmp/sb_shots")
+			for tt in [0.6, 1.1, 1.45, 1.9, 2.3, 2.7, 3.4]:
+				current.t = tt
+				current.queue_redraw()
+				await get_tree().process_frame
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/splash_%d.png" % int(tt * 100))
 			get_tree().quit()
 			return
 		if a == "--titlegif":
@@ -89,7 +102,7 @@ func _ready() -> void:
 	elif Game.autotest > 0:
 		goto_stage(Game.autotest - 1)
 	else:
-		goto_title()
+		goto_splash()
 
 func _on_h_changed() -> void:
 	# 畫面高度改變（例如進入全螢幕）時，標題與機庫重新排版
@@ -112,6 +125,13 @@ func goto_lobby() -> void:
 	l.main = self
 	l.auto = coop_auto
 	_swap(l)
+
+## 開機動畫：每次開遊戲只播一次（邀請連結、自動測試不播）
+func goto_splash() -> void:
+	var sp = SplashScript.new()
+	sp.sound = Game.sfx_on
+	sp.finished.connect(goto_title)
+	_swap(sp)
 
 func goto_title() -> void:
 	Game.coop = {}
