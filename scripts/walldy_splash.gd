@@ -72,6 +72,7 @@ func _ready() -> void:
 	_glint.fill_to = Vector2(1.0, 0.5)
 	if sound and ResourceLoader.exists(JINGLE):
 		_player = AudioStreamPlayer.new()
+		Game.prep_player(_player)
 		_player.stream = load(JINGLE)
 		_player.volume_db = -4.0
 		add_child(_player)

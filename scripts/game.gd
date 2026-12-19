@@ -103,6 +103,10 @@ var coins := 0
 var stars := {}            # stage_index(str) -> 最佳星數
 
 var _bgm: AudioStreamPlayer
+## 安卓手機網頁版：改由瀏覽器自己混音（Sample 模式），避免遊戲忙的時候聲音斷斷續續、爆音
+## 這個模式不能用自訂匯流排與殘響等效果，所以改走 Master、不做左右定位、音樂壓低改調播放器音量
+var low_audio := false
+const BGM_DB := -8.0
 var _sfx: Array = []
 var _sfx_i := 0
 var _last_play := {}
@@ -112,14 +116,19 @@ var explosion_frames: SpriteFrames
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_setup_buses()
+	low_audio = _want_low_audio()
+	print("AUDIO MODE: ", "sample (browser mix)" if low_audio else "stream")
+	if not low_audio:
+		_setup_buses()
 	_bgm = AudioStreamPlayer.new()
-	_bgm.volume_db = -8.0
-	_bgm.bus = "Music"
+	_bgm.volume_db = bgm_db()
+	_bgm.bus = "Master" if low_audio else "Music"
+	prep_player(_bgm)
 	add_child(_bgm)
-	for i in 6:
+	for i in (10 if low_audio else 6):
 		var p := AudioStreamPlayer.new()
-		p.bus = "SFX"
+		p.bus = "Master" if low_audio else "SFX"
+		prep_player(p)
 		add_child(p)
 		_sfx.append(p)
 	# 立體聲定位：依音效在畫面上的左右位置分配左右聲道
@@ -228,6 +237,26 @@ func set_sfx_on(v: bool) -> void:
 	sfx_on = v
 	save()
 
+# 安卓網頁版自動開啟；測試用網址加 ?audio=sample 強制開、?audio=stream 強制關
+func _want_low_audio() -> bool:
+	if not OS.has_feature("web"):
+		return false
+	var q = JavaScriptBridge.eval("new URLSearchParams(location.search).get('audio')||''")
+	if q == "sample":
+		return true
+	if q == "stream":
+		return false
+	return OS.has_feature("web_android")
+
+func bgm_db() -> float:
+	return BGM_DB - 3.0 if low_audio else BGM_DB
+
+## 讓播放器在安卓網頁版交給瀏覽器混音（其他遊戲腳本建立的播放器也要呼叫）
+func prep_player(p: Node) -> void:
+	if low_audio:
+		p.set("playback_type", AudioServer.PLAYBACK_TYPE_SAMPLE)
+		p.set("bus", "Master")
+
 # ---------- 立體音效 ----------
 # 匯流排：Music（加寬立體聲、可被壓低）／SFX（小空間殘響）／Boom（重低音＋大空間殘響）→ Master（限幅避免爆音）
 const BOOM_SFX := ["sfx_09_explosion_boss", "sfx_04_mega_bomb", "sfx_13_boss_warning", "sfx_16_player_hit"]
@@ -269,9 +298,9 @@ func _setup_buses() -> void:
 	hall.spread = 1.0
 	hall.predelay_msec = 40.0
 	_add_bus("Boom", [eq, hall])
-	var lim := AudioEffectLimiter.new()
-	lim.ceiling_db = -0.5
-	lim.threshold_db = -2.0
+	var lim := AudioEffectHardLimiter.new()
+	lim.ceiling_db = -0.8
+	lim.pre_gain_db = -2.0
 	AudioServer.add_bus_effect(0, lim)
 
 func _stream(name: String) -> AudioStream:
@@ -288,6 +317,15 @@ func sfx(name: String, vol_db := 0.0, min_gap := 0.04, pos = null) -> void:
 		return
 	_last_play[name] = now
 	var bus := "Boom" if name in BOOM_SFX else "SFX"
+	if low_audio:
+		# 瀏覽器混音沒有限幅器：整體壓低一點，同時大聲的音效疊在一起也不會破音
+		var p0: AudioStreamPlayer = _sfx[_sfx_i]
+		_sfx_i = (_sfx_i + 1) % _sfx.size()
+		p0.stream = _stream(name)
+		p0.volume_db = vol_db - 8.0
+		p0.pitch_scale = 1.0
+		p0.play()
+		return
 	# 同一個音效每次音高微調，連發時不會像重播錄音（介面音效不變）
 	var pitch := 1.0 if name in UI_SFX else randf_range(0.93, 1.07)
 	if pos is Vector2:
@@ -310,6 +348,14 @@ func sfx(name: String, vol_db := 0.0, min_gap := 0.04, pos = null) -> void:
 
 ## 暫時壓低背景音樂（放絕招、魔王警告時讓重點音效凸顯）
 func duck(db := -10.0, hold := 1.2) -> void:
+	if low_audio:
+		if _duck_tw:
+			_duck_tw.kill()
+		_duck_tw = create_tween()
+		_duck_tw.tween_property(_bgm, "volume_db", bgm_db() + db, 0.12)
+		_duck_tw.tween_interval(hold)
+		_duck_tw.tween_property(_bgm, "volume_db", bgm_db(), 0.8)
+		return
 	var i := AudioServer.get_bus_index("Music")
 	if i < 0:
 		return
