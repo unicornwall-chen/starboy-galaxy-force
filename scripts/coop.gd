@@ -1,7 +1,8 @@
 extends Node
-## 連線雙打：關卡內的同步
-## 房主（host）跑完整的遊戲：出怪、子彈、魔王、道具、傷害都由房主結算，每秒 20 次把畫面狀態傳給加入方。
+## 連線多人（2～4 人）：關卡內的同步
+## 房主（host）跑完整的遊戲：出怪、子彈、魔王、道具、傷害都由房主結算，每秒 20 次把畫面狀態（含所有戰機）傳給加入方。
 ## 加入方（guest）只操作自己的戰機：自己被打中由自己判定（對玩家最公平），敵人與子彈照房主的狀態顯示。
+## 加入方之間不直接連線：放招、救援等事件由房主轉送。
 
 const EnemyScript = preload("res://scripts/enemy.gd")
 const BulletScript = preload("res://scripts/bullet.gd")
@@ -16,7 +17,8 @@ var stage
 var host := true
 var send_t := 0.0
 var revive_t := 0.0
-var revive_grace := 0.0
+var revive_who := -1     # 正在救的隊友編號
+var revive_grace := {}   # slot → 剛被救起的保護時間
 var lost := false
 var known := {}          # 加入方：敵人編號 → 敵人
 var ppool: Array = []    # 加入方：道具圖
@@ -26,21 +28,27 @@ func _ready() -> void:
 	host = not stage.guest
 	Net.message.connect(_on_msg)
 	Net.status_changed.connect(_on_status)
+	Net.peer_left.connect(_on_left)
 
 func _exit_tree() -> void:
 	if Net.message.is_connected(_on_msg):
 		Net.message.disconnect(_on_msg)
 	if Net.status_changed.is_connected(_on_status):
 		Net.status_changed.disconnect(_on_status)
+	if Net.peer_left.is_connected(_on_left):
+		Net.peer_left.disconnect(_on_left)
 
 func send(m: Dictionary) -> void:
 	if not lost:
+		if not m.has("who"):
+			m["who"] = stage.my_slot
 		Net.send(m)
 
 func tick(d: float) -> void:
 	if lost:
 		return
-	revive_grace = maxf(0.0, revive_grace - d)
+	for k in revive_grace.keys():
+		revive_grace[k] = maxf(0.0, revive_grace[k] - d)
 	send_t -= d
 	if send_t <= 0.0:
 		send_t += SEND_DT
@@ -48,48 +56,75 @@ func tick(d: float) -> void:
 			send_t = SEND_DT
 		Net.send(_snapshot() if host else _pstate())
 	_revive_tick(d)
-	if host and stage.mate and stage.player.down and stage.mate.down:
-		stage.coop_wipe()
+	if host and stage.player.down and not stage.mates.is_empty():
+		var all_down := true
+		for mt in stage.mates:
+			if not mt.down:
+				all_down = false
+		if all_down:
+			stage.coop_wipe()
 
 # ================= 戰機狀態 =================
 func _pstate() -> Dictionary:
 	var p = stage.player
-	return {"t": "p", "x": p.position.x, "y": p.position.y, "pw": p.power, "hp": p.hp, "dn": p.down}
+	return {"t": "p", "sl": stage.my_slot, "x": p.position.x, "y": p.position.y, "pw": p.power, "hp": p.hp, "dn": p.down}
+
+func _mstate(mt) -> Dictionary:
+	return {"sl": mt.slot, "x": mt.net_target.x, "y": mt.net_target.y, "pw": mt.power, "hp": mt.hp, "dn": mt.down}
 
 func _apply_mate(m: Dictionary) -> void:
-	var mt = stage.mate
+	var sl := int(m.get("sl", -1))
+	if sl == stage.my_slot:
+		return
+	var mt = stage.mate_by_slot(sl)
 	if mt == null:
 		return
 	mt.net_target = Vector2(m.x, m.y)
 	mt.power = int(m.pw)
 	mt.hp = int(m.hp)
-	if m.dn and not mt.down and revive_grace <= 0.0:
+	if m.dn and not mt.down and revive_grace.get(sl, 0.0) <= 0.0:
 		mt.set_down()
 		stage.explode(mt.position, 2.0, "sfx_09_explosion_boss")
-		stage.hud.show_center("PARTNER DOWN!\nFLY OVER TO RESCUE", 2.0, 40)
+		stage.hud.show_center("%dP DOWN!\nFLY OVER TO RESCUE" % (sl + 1), 2.0, 40)
+		stage.hud.refresh()
 	elif not m.dn and mt.down:
 		mt.revive()
 
-# 飛到倒下的隊友身邊停 2 秒就能救起來
+# 飛到倒下的隊友身邊停 2 秒就能救起來（誰救都可以）
 func _revive_tick(d: float) -> void:
-	var mt = stage.mate
-	if mt == null or not mt.down:
+	var mt = null
+	if stage.player.alive:
+		for c in stage.mates:
+			if c.down and stage.player.position.distance_to(c.position) < 90.0:
+				mt = c
+				break
+	if mt and mt.slot != revive_who:
+		var old = stage.mate_by_slot(revive_who)
+		if old:
+			old.set_revive_progress(0.0)
+		revive_who = mt.slot
 		revive_t = 0.0
-		return
-	if stage.player.alive and stage.player.position.distance_to(mt.position) < 90.0:
+	if mt:
 		revive_t += d
 		mt.set_revive_progress(revive_t / 2.0)
 		if revive_t >= 2.0:
 			revive_t = 0.0
-			revive_grace = 1.0
-			send({"t": "revive"})
+			revive_who = -1
+			revive_grace[mt.slot] = 1.0
+			send({"t": "revive", "sl": mt.slot})
 			mt.revive()
 			mt.set_revive_progress(0.0)
-			stage.hud.show_center("RESCUED!", 1.2, 48)
+			stage.hud.show_center("RESCUED %dP!" % (mt.slot + 1), 1.2, 48)
+			stage.hud.refresh()
 			stage.score += 3000
-	elif revive_t > 0.0:
-		revive_t = maxf(0.0, revive_t - d)
-		mt.set_revive_progress(revive_t / 2.0)
+		return
+	var cur = stage.mate_by_slot(revive_who)
+	if cur == null or not cur.down:
+		revive_t = 0.0
+		revive_who = -1
+		return
+	revive_t = maxf(0.0, revive_t - d)
+	cur.set_revive_progress(revive_t / 2.0)
 
 # ================= 房主：打包畫面狀態 =================
 func _snapshot() -> Dictionary:
@@ -127,7 +162,10 @@ func _snapshot() -> Dictionary:
 		_s16(K, i * 5, p.position.x)
 		_s16(K, i * 5 + 2, p.position.y)
 		K[i * 5 + 4] = maxi(0, PKINDS.find(p.kind))
-	var m := {"t": "s", "p": _pstate(), "st": s.state, "sc": s.score, "k": s.kills, "sp": s.spawned,
+	var P: Array = [_pstate()]
+	for mt in s.mates:
+		P.append(_mstate(mt))
+	var m := {"t": "s", "P": P, "st": s.state, "sc": s.score, "k": s.kills, "sp": s.spawned,
 		"E": E, "B": B, "K": K}
 	if s.boss and s.state in ["warning", "boss"]:
 		var bo = s.boss
@@ -175,7 +213,8 @@ func _apply_snapshot(m: Dictionary) -> void:
 	s.score = int(m.sc)
 	s.kills = int(m.k)
 	s.spawned = int(m.sp)
-	_apply_mate(m.p)
+	for ps in m.P:
+		_apply_mate(ps)
 	_apply_state(m.st)
 	_apply_enemies(m.E, lag)
 	_apply_bullets(m.B, lag)
@@ -333,14 +372,18 @@ func _on_msg(m: Dictionary) -> void:
 		"p":
 			if host:
 				_apply_mate(m)
-		"ult":
-			if s.mate and s.mate.alive:
-				s.mate.ults = maxi(s.mate.ults, 1)
-				s.mate.use_ult()
-		"shield":
-			if s.mate and s.mate.alive:
-				s.mate.shields = maxi(s.mate.shields, 1)
-				s.mate.use_shield()
+		"ult", "shield":
+			var who := int(m.get("who", m._from))
+			if host:
+				Net.send_except(int(m._from), m)   # 轉送給其他加入方
+			var mt = s.mate_by_slot(who)
+			if mt and mt.alive:
+				if m.t == "ult":
+					mt.ults = maxi(mt.ults, 1)
+					mt.use_ult()
+				else:
+					mt.shields = maxi(mt.shields, 1)
+					mt.use_shield()
 		"hit":
 			# 加入方被打中：房主把那附近的子彈收掉，免得子彈穿過去又出現
 			var at := Vector2(m.x, m.y)
@@ -362,28 +405,53 @@ func _on_msg(m: Dictionary) -> void:
 		"coin":
 			s._collect("coin")
 		"get":
-			s._collect(m.k)
+			if int(m.get("to", s.my_slot)) == s.my_slot:
+				s._collect(m.k)
 		"revive":
-			if s.player.down:
-				s.player.revive()
-				revive_grace = 1.0
-				s.hud.show_center("RESCUED!", 1.2, 48)
-				s.hud.refresh()
+			var tgt := int(m.sl)
+			if host:
+				Net.send_except(int(m._from), m)
+			if tgt == s.my_slot:
+				if s.player.down:
+					s.player.revive()
+					s.hud.show_center("RESCUED!", 1.2, 48)
+			else:
+				var mt = s.mate_by_slot(tgt)
+				if mt and mt.down:
+					revive_grace[tgt] = 1.0
+					mt.revive()
+					mt.set_revive_progress(0.0)
+			s.hud.refresh()
+		"left":
+			if not host:
+				_drop(int(m.sl))
 
-func _on_status(st: String) -> void:
-	if lost or st in ["connected", "opening", "waiting", "connecting"]:
-		return
-	lost = true
+func _drop(sl: int) -> void:
 	var s = stage
-	if host:
-		if s.mate:
-			s.mate.queue_free()
-			s.mate = null
-		s.hud.show_center("PARTNER DISCONNECTED\nPLAYING SOLO", 2.5, 38)
+	s.remove_mate(sl)
+	s.hud.refresh()
+	if s.mates.is_empty():
+		s.hud.show_center("ALL PARTNERS LEFT\nPLAYING SOLO", 2.5, 38)
+		lost = true
 		if s.player.down:
 			s.coop_wipe()
 	else:
-		s.hud.show_center("HOST DISCONNECTED", 3.0, 44)
-		get_tree().create_timer(3.0, false).timeout.connect(func():
-			if is_instance_valid(s) and s.state not in ["clear", "dead"]:
-				s.main.goto_title())
+		s.hud.show_center("%dP DISCONNECTED" % (sl + 1), 2.0, 38)
+
+# 房主：有人斷線
+func _on_left(sl: int) -> void:
+	if not host or lost:
+		return
+	Net.send({"t": "left", "sl": sl, "who": 0})
+	_drop(sl)
+
+# 加入方：和房主斷線
+func _on_status(st: String) -> void:
+	if host or lost or st in ["connected", "opening", "waiting", "connecting"]:
+		return
+	lost = true
+	var s = stage
+	s.hud.show_center("HOST DISCONNECTED", 3.0, 44)
+	get_tree().create_timer(3.0, false).timeout.connect(func():
+		if is_instance_valid(s) and s.state not in ["clear", "dead"]:
+			s.main.goto_title())

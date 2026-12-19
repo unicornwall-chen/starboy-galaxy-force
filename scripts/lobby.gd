@@ -1,5 +1,6 @@
 extends Control
-## 連線雙打大廳：開房／輸入房號加入 → 雙方選駕駛員與戰機 → 房主選關卡出擊
+## 連線大廳（最多 4 人）：開房／輸入房號加入 → 每人選駕駛員與戰機 → 全員準備後房主選關卡出擊
+## 名單由房主管理：加入方送自己的選擇（sel），房主整理後廣播完整名單（roster）
 
 var main
 var page: Control
@@ -7,7 +8,8 @@ var info_l: Label
 var code_l: Label
 var typed := ""
 var my := {"pilot": "eric", "ship": "sf01", "ready": false}
-var mate := {"pilot": "", "ship": "", "ready": false}
+var roster := {}   # slot → {"pilot", "ship", "ready"}（含自己）
+const SLOT_COL := [Color(0.35, 0.7, 1.0), Color(1.0, 0.4, 0.4), Color(0.4, 1.0, 0.5), Color(1.0, 0.85, 0.3)]
 var stage_i := 0
 var ui := {}
 var auto := ""   # 自動測試：host / guest
@@ -39,6 +41,9 @@ func _ready() -> void:
 	add_child(info_l)
 	Net.status_changed.connect(_on_status)
 	Net.message.connect(_on_msg)
+	Net.peer_joined.connect(_on_join)
+	Net.peer_left.connect(_on_left)
+	Net.set_locked(false)
 	Game.play_bgm("bgm_02_hangar_shop")
 	if Net.is_online():
 		_page_team()
@@ -49,6 +54,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	Net.status_changed.disconnect(_on_status)
 	Net.message.disconnect(_on_msg)
+	Net.peer_joined.disconnect(_on_join)
+	Net.peer_left.disconnect(_on_left)
 
 func _top() -> float:
 	return maxf(30.0, (Game.H - 1240.0) / 2.0) + 150.0
@@ -66,7 +73,7 @@ func _new_page() -> Control:
 func _page_menu() -> void:
 	var p := _new_page()
 	var y := _top() + 80
-	info_l.text = "Play the campaign together with a friend.\nOne creates a room, the other joins with the room code."
+	info_l.text = "Play the campaign together, up to 4 players.\nOne creates a room, the others join with the room code."
 	var c := Game.button("CREATE ROOM", true, 480, 100, 38)
 	c.position = Vector2(120, y)
 	c.pressed.connect(func(): _create())
@@ -101,7 +108,7 @@ func _create(code := "") -> void:
 	code_l.size = Vector2(720, 170)
 	code_l.position = Vector2(0, y + 40)
 	p.add_child(code_l)
-	var w := Game.label("Tell your partner this code.\nWaiting for partner to join...", 22, Color(0.85, 0.9, 1), 4)
+	var w := Game.label("Tell your friends this code (up to 3 can join).\nWaiting for players...", 22, Color(0.85, 0.9, 1), 4)
 	w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	w.size = Vector2(720, 70)
 	w.position = Vector2(0, y + 220)
@@ -169,7 +176,7 @@ func _share() -> void:
 		var t='Join my STAR BOY co-op room %s!';
 		if(navigator.share){navigator.share({title:'STAR BOY CO-OP',text:t,url:u}).catch(function(){});}
 		else if(navigator.clipboard){navigator.clipboard.writeText(t+' '+u);}})()""" % [Net.room, Net.room])
-	info_l.text = "Invite link ready: send it to your partner."
+	info_l.text = "Invite link ready: send it to your friends."
 
 func _join() -> void:
 	Net.join(typed)
@@ -179,10 +186,14 @@ func _join() -> void:
 func _on_status(s: String) -> void:
 	match s:
 		"waiting":
-			info_l.text = "Room open. Waiting for partner..."
+			if ui.has("card0"):
+				return   # 組隊頁：最後一位離開時名單會自己更新
+			info_l.text = "Room open. Waiting for players..."
 		"connecting":
 			info_l.text = "Connecting to room %s..." % Net.room
 		"connected":
+			if ui.has("card0"):
+				return
 			Game.sfx("sfx_15_ui_upgrade", 0)
 			_page_team()
 			_send_sel()
@@ -203,46 +214,50 @@ func _on_status(s: String) -> void:
 		"closed":
 			Net.close()
 			_page_menu()
-			info_l.text = "Partner left the room."
+			info_l.text = "The host closed the room."
 
 # ---------- 第二頁：組隊 ----------
 func _page_team() -> void:
 	var p := _new_page()
 	var y := _top() - 40
 	info_l.text = "ROOM %s   CONNECTED" % Net.room
-	# 兩張隊員卡
-	for k in 2:
-		var card := Game.panel(330, 330)
-		card.position = Vector2(20 + k * 350, y)
+	if Net.role == "host":
+		for sl in Net.peers:
+			if not roster.has(sl):
+				roster[sl] = {"pilot": "", "ship": "", "ready": false}
+	# 四張隊員卡（2×2）
+	for k in 4:
+		var card := Game.panel(330, 212)
+		card.position = Vector2(20 + (k % 2) * 350, y + (k / 2) * 226)
 		p.add_child(card)
-		var tag := Game.label("P1  HOST" if k == 0 else "P2  GUEST", 20, Color(0.6, 0.85, 1), 4)
-		tag.position = Vector2(16, 10)
+		var tag := Game.label("%dP%s" % [k + 1, "  HOST" if k == 0 else ""], 20, SLOT_COL[k], 4)
+		tag.position = Vector2(16, 8)
 		card.add_child(tag)
 		var face := TextureRect.new()
 		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		face.size = Vector2(120, 116)
-		face.position = Vector2(14, 42)
+		face.size = Vector2(110, 106)
+		face.position = Vector2(10, 38)
 		card.add_child(face)
-		var nm := Game.label("", 24, Color.WHITE, 5)
-		nm.position = Vector2(144, 60)
+		var nm := Game.label("", 22, Color.WHITE, 5)
+		nm.position = Vector2(16, 150)
 		card.add_child(nm)
 		var shp := TextureRect.new()
 		shp.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		shp.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		shp.size = Vector2(130, 130)
-		shp.position = Vector2(100, 160)
+		shp.size = Vector2(120, 120)
+		shp.position = Vector2(190, 30)
 		card.add_child(shp)
-		var sn := Game.label("", 16, Color(1, 0.8, 0.4), 3)
+		var sn := Game.label("", 12, Color(1, 0.8, 0.4), 3)
 		sn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sn.size = Vector2(330, 24)
-		sn.position = Vector2(0, 292)
+		sn.size = Vector2(170, 22)
+		sn.position = Vector2(160, 152)
 		card.add_child(sn)
-		var rd := Game.label("", 22, Color(0.5, 1, 0.6), 5)
-		rd.position = Vector2(200, 100)
+		var rd := Game.label("", 20, Color(0.5, 1, 0.6), 5)
+		rd.position = Vector2(16, 178)
 		card.add_child(rd)
-		ui["card%d" % k] = {"face": face, "name": nm, "ship": shp, "sname": sn, "ready": rd}
-	y += 350
+		ui["card%d" % k] = {"panel": card, "face": face, "name": nm, "ship": shp, "sname": sn, "ready": rd}
+	y += 456
 	# 自己的駕駛員
 	var pl := Game.label("YOUR PILOT", 18, Color(0.6, 0.85, 1), 4)
 	pl.position = Vector2(26, y)
@@ -274,7 +289,7 @@ func _page_team() -> void:
 		p.add_child(b)
 		ui["pilot_" + pid] = b
 		px += 172
-	y += 164
+	y += 156
 	# 自己的戰機（只能選已購買的）
 	var sl := Game.label("YOUR SHIP", 18, Color(0.6, 0.85, 1), 4)
 	sl.position = Vector2(26, y)
@@ -293,7 +308,7 @@ func _page_team() -> void:
 	rb.position = Vector2(620, y + 28)
 	rb.pressed.connect(func(): _cycle_ship(1))
 	p.add_child(rb)
-	y += 116
+	y += 106
 	# 關卡（房主選）
 	var stl := Game.label("STAGE  (host chooses)", 18, Color(0.6, 0.85, 1), 4)
 	stl.position = Vector2(26, y)
@@ -313,7 +328,7 @@ func _page_team() -> void:
 		sb2.position = Vector2(620, y + 28)
 		sb2.pressed.connect(func(): _cycle_stage(1))
 		p.add_child(sb2)
-	y += 120
+	y += 110
 	# 準備／出擊
 	var rdy := Game.button("READY", false, 300, 90, 34)
 	rdy.position = Vector2(20, y)
@@ -358,52 +373,99 @@ func _cycle_stage(dir: int) -> void:
 func _send_sel() -> void:
 	Game.pilot = my.pilot
 	Game.ship = my.ship
-	var m := {"t": "sel", "pilot": my.pilot, "ship": my.ship, "ready": my.ready}
 	if Net.role == "host":
-		m["stage"] = stage_i
-	Net.send(m)
+		roster[0] = my.duplicate()
+		_broadcast_roster()
+	else:
+		Net.send({"t": "sel", "pilot": my.pilot, "ship": my.ship, "ready": my.ready})
+	_refresh()
+
+# 房主：把完整名單＋關卡送給所有人
+func _broadcast_roster() -> void:
+	for sl in roster.keys():
+		if sl != 0 and not Net.peers.has(sl):
+			roster.erase(sl)
+	Net.send({"t": "roster", "r": roster, "stage": stage_i})
+
+func _on_join(sl: int) -> void:
+	roster[sl] = {"pilot": "", "ship": "", "ready": false}
+	Game.sfx("sfx_15_ui_upgrade", -4)
+	_broadcast_roster()
+	_refresh()
+
+func _on_left(sl: int) -> void:
+	roster.erase(sl)
+	_broadcast_roster()
 	_refresh()
 
 func _on_msg(m: Dictionary) -> void:
 	match m.t:
 		"sel":
-			mate.pilot = m.pilot
-			mate.ship = m.ship
-			mate.ready = m.ready
-			if m.has("stage"):
-				stage_i = int(m.stage)
-			_refresh()
-			if main.lobby_shot and not has_meta("shot"):
-				set_meta("shot", true)
-				await get_tree().create_timer(1.5).timeout
-				await RenderingServer.frame_post_draw
-				DirAccess.make_dir_recursive_absolute("/tmp/sb_shots")
-				get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/lobby_%s.png" % auto)
-				await get_tree().create_timer(1.0).timeout
-				get_tree().quit()
+			if Net.role != "host":
 				return
-			if auto == "host" and mate.ready and my.ready and not main.lobby_shot:
+			roster[int(m._from)] = {"pilot": m.pilot, "ship": m.ship, "ready": m.ready}
+			_broadcast_roster()
+			_refresh()
+			_maybe_shot()
+			if auto == "host" and _all_ready() and roster.size() >= main.coop_n and not main.lobby_shot:
 				get_tree().create_timer(0.5).timeout.connect(_start)
+		"roster":
+			roster.clear()
+			for k in m.r.keys():
+				roster[int(k)] = m.r[k]
+			roster[Net.slot] = my.duplicate()
+			stage_i = int(m.stage)
+			_refresh()
+			_maybe_shot()
 		"start":
+			roster.clear()
+			for k in m.r.keys():
+				roster[int(k)] = m.r[k]
 			_go(int(m.stage))
+
+func _maybe_shot() -> void:
+	if not main.lobby_shot or has_meta("shot") or roster.size() < maxi(2, main.coop_n):
+		return
+	for sl in roster:
+		if roster[sl].pilot == "":
+			return
+	set_meta("shot", true)
+	await get_tree().create_timer(1.5).timeout
+	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("/tmp/sb_shots")
+	get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/lobby_%s%d.png" % [auto, Net.slot])
+	await get_tree().create_timer(1.0).timeout
+	get_tree().quit()
+
+func _all_ready() -> bool:
+	if roster.size() < 2:
+		return false
+	for sl in roster:
+		if not roster[sl].ready or roster[sl].pilot == "":
+			return false
+	return true
 
 func _refresh() -> void:
 	if not ui.has("card0"):
 		return
-	var host_sel: Dictionary = my if Net.role == "host" else mate
-	var guest_sel: Dictionary = mate if Net.role == "host" else my
-	for k in 2:
-		var s: Dictionary = [host_sel, guest_sel][k]
+	if Net.slot >= 0:
+		roster[Net.slot] = my.duplicate()
+	info_l.text = "ROOM %s   %d / 4 PLAYERS" % [Net.room, roster.size()]
+	for k in 4:
 		var c: Dictionary = ui["card%d" % k]
-		if s.pilot == "":
+		var s: Dictionary = roster.get(k, {})
+		c.panel.modulate = Color(1, 1, 1, 1) if not s.is_empty() else Color(1, 1, 1, 0.45)
+		if k == Net.slot:
+			c.panel.modulate = Color(1.1, 1.1, 1.2)
+		if s.is_empty() or s.pilot == "":
 			c.face.texture = null
-			c.name.text = "..."
+			c.name.text = "..." if not s.is_empty() else "EMPTY"
 			c.ship.texture = null
 			c.sname.text = ""
 			c.ready.text = ""
 			continue
 		c.face.texture = Game.tex(Game.PILOTS[s.pilot].expr + ("smiling" if s.ready else "determined"))
-		c.name.text = Game.PILOTS[s.pilot].name
+		c.name.text = Game.PILOTS[s.pilot].name + ("  (YOU)" if k == Net.slot else "")
 		c.ship.texture = Game.tex(Game.SHIPS[s.ship].tex)
 		c.ship.flip_v = Game.SHIPS[s.ship].flip
 		c.sname.text = Game.SHIPS[s.ship].name
@@ -413,11 +475,11 @@ func _refresh() -> void:
 	ui.ship_l.text = Game.SHIPS[my.ship].name
 	ui.stage_l.text = "%02d  %s" % [stage_i + 1, Game.STAGES[stage_i].name]
 	ui.ready_b.text = "CANCEL" if my.ready else "READY"
-	var can: bool = Net.role == "host" and my.ready and mate.ready
+	var can: bool = Net.role == "host" and _all_ready()
 	ui.go_b.disabled = not can
 	ui.go_b.text = "LAUNCH!" if Net.role == "host" else "HOST LAUNCHES"
-	if Net.role == "host" and not mate.ready:
-		ui.go_b.text = "WAIT PARTNER"
+	if Net.role == "host" and not can:
+		ui.go_b.text = "WAIT PLAYERS" if roster.size() < 2 else "WAIT READY"
 
 func _style(b: Button, on: bool) -> void:
 	if b.has_method("set_selected"):
@@ -432,12 +494,16 @@ func _style(b: Button, on: bool) -> void:
 		b.add_theme_stylebox_override(s, sb)
 
 func _start() -> void:
-	if Net.role != "host" or not (my.ready and mate.ready):
+	if Net.role != "host" or not _all_ready():
 		return
-	Net.send({"t": "start", "stage": stage_i})
+	Net.set_locked(true)
+	Net.send({"t": "start", "stage": stage_i, "r": roster})
 	_go(stage_i)
 
 func _go(i: int) -> void:
-	Game.coop = {"role": Net.role, "mate_pilot": mate.pilot, "mate_ship": mate.ship}
+	var r := {}
+	for k in roster:
+		r[int(k)] = {"pilot": roster[k].pilot, "ship": roster[k].ship}
+	Game.coop = {"role": Net.role, "slot": Net.slot, "roster": r, "n": r.size()}
 	Game.sortie = {}
 	main.goto_stage(i)

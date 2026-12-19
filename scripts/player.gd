@@ -46,6 +46,7 @@ var wall: Node2D
 var hole: Node2D
 var _storm_cd := 0.0
 # ---- 連線雙打 ----
+var slot := 0                  # 連線時的編號（0＝房主）
 var remote := false            # true＝隊友的戰機（位置由網路帶過來）
 var net_target := Vector2.ZERO
 var down := false              # 被打倒、等隊友來救

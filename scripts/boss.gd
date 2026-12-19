@@ -240,7 +240,7 @@ func _anim_rig(d: float) -> void:
 				# 砲塔、頭部轉向瞄準最近的玩家（貼圖朝下 = 角度 PI/2）
 				var lim := 0.3 if String(pv.get_meta("role")) == "head" else 0.6
 				var want := 0.0
-				if stage.player.alive or stage.mate:
+				if stage.player.alive or not stage.mates.is_empty():
 					want = (stage.target_pos(pv.global_position) - pv.global_position).angle() - PI / 2 - rotation
 				want = clampf(wrapf(want, -PI, PI), -lim, lim)
 				pv.rotation = lerp_angle(pv.rotation, want, (5.0 if lim > 0.4 else 2.5) * d)

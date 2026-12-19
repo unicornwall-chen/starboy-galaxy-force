@@ -9,7 +9,8 @@ const SplashScript = preload("res://scripts/walldy_splash.gd")
 
 var current: Node = null
 var lobby_shot := false
-var coop_auto := ""   # 自動測試連線雙打：host / guest
+var coop_auto := ""   # 自動測試連線：host / guest
+var coop_n := 2       # 自動測試：房主等幾人到齊才出擊（--coopn=4）
 
 func _ready() -> void:
 	Game.h_changed.connect(_on_h_changed)
@@ -32,6 +33,8 @@ func _ready() -> void:
 			lobby_shot = true
 		if a.begins_with("--coop="):
 			coop_auto = a.split("=")[1]
+		if a.begins_with("--coopn="):
+			coop_n = int(a.split("=")[1])
 		if a == "--shiptest":
 			Game.autotest_ship = true
 		if a == "--die":
@@ -85,13 +88,15 @@ func _ready() -> void:
 	# 網頁版：網址帶 ?room=1234 就直接開大廳加入那個房間（朋友傳來的邀請連結）
 	var join_room := ""
 	if OS.has_feature("web"):
-		var q = JavaScriptBridge.eval("(function(){var q=new URLSearchParams(location.search);return (q.get('coop')||'')+'|'+(q.get('room')||'')+'|'+(q.get('autotest')||'');})()")
+		var q = JavaScriptBridge.eval("(function(){var q=new URLSearchParams(location.search);return (q.get('coop')||'')+'|'+(q.get('room')||'')+'|'+(q.get('autotest')||'')+'|'+(q.get('coopn')||'');})()")
 		if typeof(q) == TYPE_STRING:
 			var parts: PackedStringArray = q.split("|")
 			if parts[0] != "":
 				coop_auto = parts[0]
 			if parts[2] != "":
 				Game.autotest = int(parts[2])
+			if parts.size() > 3 and parts[3] != "":
+				coop_n = int(parts[3])
 			if parts[1].length() == 4 and parts[1].is_valid_int():
 				join_room = parts[1]
 	if join_room != "":

@@ -66,7 +66,10 @@ var death_prev := "play"
 var continues := 0
 var bg_base := Color(0.55, 0.58, 0.68)
 # ---- 連線雙打 ----
-var mate = null          # 隊友的戰機
+var mates: Array = []    # 隊友的戰機（連線時 1～3 架，位置由網路帶過來）
+var nplay := 1           # 這一場的人數
+var my_slot := 0
+const SLOT_COL := [Color(0.35, 0.7, 1.0), Color(1.0, 0.4, 0.4), Color(0.4, 1.0, 0.5), Color(1.0, 0.85, 0.3)]
 var coop = null          # 同步控制器（scripts/coop.gd）
 var guest := false       # true＝加入方：敵人、子彈都照房主同步，只負責自己的戰機
 var _next_id := 1
@@ -120,17 +123,31 @@ func _ready() -> void:
 	Game.sortie = {}  # 買的東西只用在這一次出擊
 	player.position = Vector2(360, Game.H + 170)
 	if not Game.coop.is_empty():
-		# 隊友的戰機：房主在左、加入方在右
-		mate = PlayerScript.new()
-		mate.stage = self
-		mate.remote = true
-		mate.setup(Game.coop.mate_ship, Game.coop.mate_pilot)
-		mate.power = player.power
-		mate.position = Vector2(470 if guest == false else 250, Game.H + 170)
-		mate.net_target = Vector2(mate.position.x, Game.H - 220.0)
-		player.position.x = 250 if not guest else 470
-		magnet_all = magnet_all or Game.coop.mate_pilot == "mandy"
-		world.add_child(mate)
+		# 隊友的戰機：依編號由左到右排開
+		var roster: Dictionary = Game.coop.roster
+		my_slot = int(Game.coop.slot)
+		nplay = roster.size()
+		var order: Array = roster.keys()
+		order.sort()
+		for sl in order:
+			var x: float = 720.0 * (order.find(sl) + 1) / (nplay + 1)
+			if sl == my_slot:
+				player.position.x = x
+				continue
+			var mt = PlayerScript.new()
+			mt.stage = self
+			mt.remote = true
+			mt.slot = sl
+			mt.setup(roster[sl].ship, roster[sl].pilot)
+			mt.power = player.power
+			mt.position = Vector2(x, Game.H + 170)
+			mt.net_target = Vector2(x, Game.H - 220.0)
+			magnet_all = magnet_all or roster[sl].pilot == "mandy"
+			world.add_child(mt)
+			mates.append(mt)
+			_slot_tag(mt, sl)
+		player.slot = my_slot
+		_slot_tag(player, my_slot)
 	world.add_child(player)
 	lay_eb = Node2D.new(); world.add_child(lay_eb)
 	lay_fx = Node2D.new(); world.add_child(lay_fx)
@@ -143,7 +160,7 @@ func _ready() -> void:
 	add_child(hud)
 	hud.refresh()
 	hud.show_center("STAGE %02d\n%s" % [stage_index + 1, data.name], 1.8, 50)
-	if mate:
+	if not mates.is_empty():
 		coop = CoopScript.new()
 		coop.stage = self
 		add_child(coop)
@@ -250,8 +267,8 @@ func _spawn(e: Dictionary) -> void:
 	en.setup(self, e.kind, e.pos, e.p.duplicate())
 	en.net_id = _next_id
 	_next_id = _next_id % 60000 + 1
-	if mate:
-		en.max_hp *= 1.4  # 兩人一起打：小兵血量 ×1.4
+	if nplay > 1:
+		en.max_hp *= 1.0 + 0.4 * (nplay - 1)  # 多人：小兵血量 2 人 ×1.4／3 人 ×1.8／4 人 ×2.2
 		en.hp = en.max_hp
 	lay_enemy.add_child(en)
 	enemies.append(en)
@@ -300,8 +317,8 @@ func _physics_process(d: float) -> void:
 			if state_t > 2.8 and boss == null:
 				boss = BossScript.new()
 				boss.setup(self, data.boss)
-				if mate:
-					boss.max_hp *= 1.6  # 兩人一起打：魔王血量 ×1.6
+				if nplay > 1:
+					boss.max_hp *= 1.0 + 0.6 * (nplay - 1)  # 多人：魔王血量 ×1.6／×2.2／×2.8
 					boss.hp = boss.max_hp
 				boss.puppet = guest
 				boss.net_pos = boss.position
@@ -332,8 +349,8 @@ func _physics_process(d: float) -> void:
 
 	if state != "intro":
 		player.tick(d)
-		if mate:
-			mate.tick(d)
+		for mt in mates:
+			mt.tick(d)
 	if coop:
 		coop.tick(d)
 	if Game.autotest > 0:
@@ -367,13 +384,48 @@ func _set_state(s: String) -> void:
 	state_t = 0.0
 
 func player_dead() -> bool:
-	return not player.alive and (mate == null or not mate.alive)
+	if player.alive:
+		return false
+	for mt in mates:
+		if mt.alive:
+			return false
+	return true
 
-# 敵人瞄準：離得近的那位（隊友倒下就只瞄活著的）
+func alive_mates() -> Array:
+	return mates.filter(func(m): return m.alive)
+
+func mate_by_slot(sl: int):
+	for mt in mates:
+		if mt.slot == sl:
+			return mt
+	return null
+
+func remove_mate(sl: int) -> void:
+	var mt = mate_by_slot(sl)
+	if mt:
+		mates.erase(mt)
+		mt.queue_free()
+
+# 每架戰機頭上的 1P～4P 色標
+func _slot_tag(p, sl: int) -> void:
+	var l := Game.label("%dP" % (sl + 1), 22, SLOT_COL[sl % 4], 6)
+	l.size = Vector2(60, 28)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.position = Vector2(-30, -112)
+	l.z_index = 5
+	p.add_child(l)
+
+# 敵人瞄準：離得最近的那位（倒下的不瞄）
 func target_pos(from: Vector2) -> Vector2:
-	if mate and mate.alive and (not player.alive or from.distance_squared_to(mate.position) < from.distance_squared_to(player.position)):
-		return mate.position
-	return player.position
+	var best: Vector2 = player.position
+	var bd := INF if not player.alive else from.distance_squared_to(player.position)
+	for mt in mates:
+		if mt.alive:
+			var dd := from.distance_squared_to(mt.position)
+			if dd < bd:
+				bd = dd
+				best = mt.position
+	return best
 
 # 加入方：自己的子彈打到東西只做火花，傷害由房主結算
 func _guest_bullet_hits(b) -> bool:
@@ -539,9 +591,12 @@ func _update_bullets(d: float) -> void:
 			Game.sfx("sfx_06_shield_deflect", -8, 0.06, b.position)
 			_spark(b.position)
 			b.dead = true
-		elif mate and mate.alive and mate.shield_time > 0.0 and b.position.distance_to(mate.position) < 80.0:
-			_spark(b.position)
-			b.dead = true
+		else:
+			for mt in mates:
+				if mt.alive and mt.shield_time > 0.0 and b.position.distance_to(mt.position) < 80.0:
+					_spark(b.position)
+					b.dead = true
+					break
 		if b.dead:
 			b.queue_free()
 			ebullets.remove_at(i)
@@ -562,10 +617,12 @@ func _update_enemies(d: float) -> void:
 				if not player.is_protected():
 					_player_hit()
 			# 隊友撞到自爆機或開著護盾撞敵人（傷害由房主結算，隊友的扣血由隊友自己判定）
-			if mate and mate.alive and not guest and not e.dead and e.position.distance_to(mate.position) < e.radius * 0.7 + 20.0:
-				if mate.shield_time > 0.0 or e.kind == "kamikaze":
-					if e.damage(999 if e.kind != "miniboss" else 20):
-						_enemy_killed(e)
+			if not guest:
+				for mt in mates:
+					if mt.alive and not e.dead and e.position.distance_to(mt.position) < e.radius * 0.7 + 20.0:
+						if mt.shield_time > 0.0 or e.kind == "kamikaze":
+							if e.damage(999 if e.kind != "miniboss" else 20):
+								_enemy_killed(e)
 		if guest:
 			continue   # 加入方的敵人由同步控制器增減
 		if e.dead or e.offscreen():
@@ -666,7 +723,7 @@ func _player_hit() -> void:
 	hud.flash_red()
 	hud.set_expr("shocked", 1.4)
 	Game.sfx("sfx_16_player_hit", 0, 0.04, player.position)
-	if player.hp <= 0 and mate:
+	if player.hp <= 0 and not mates.is_empty():
 		# 連線雙打：倒下等隊友來救；兩人都倒下才算失敗
 		player.set_down()
 		explode(player.position, 2.0, "sfx_09_explosion_boss")
@@ -1031,26 +1088,36 @@ func _update_pickups(d: float) -> void:
 		var p = pickups[i]
 		# 道具飛向誰：MANDY 優先，否則飛向比較近的人
 		var tp: Vector2 = player.position
-		if mate and mate.alive:
-			var me_m: bool = Game.pilot == "mandy"
-			var mate_m: bool = Game.coop.mate_pilot == "mandy"
-			var closer: bool = p.position.distance_squared_to(mate.position) < p.position.distance_squared_to(tp)
-			if not player.alive or (mate_m and not me_m) or (me_m == mate_m and closer):
-				tp = mate.position
+		if not mates.is_empty():
+			# 先找活著的 MANDY，沒有就找最近的人
+			var best = player if player.alive else null
+			var bscore := INF
+			for c in [player] + mates:
+				if not c.alive:
+					continue
+				var sc: float = p.position.distance_squared_to(c.position) - (1e8 if c.pilot_id == "mandy" else 0.0)
+				if sc < bscore:
+					bscore = sc
+					best = c
+			if best:
+				tp = best.position
 		p.tick(d, tp, magnet or magnet_all or p.kind == "coin")
 		if player.alive and p.position.distance_to(player.position) < 56.0:
 			_collect(p.kind)
 			if coop and p.kind == "coin":
 				coop.send({"t": "coin"})   # 金幣兩人都拿得到
 			p.dead = true
-		elif mate and mate.alive and p.position.distance_to(mate.position) < 56.0:
-			if p.kind == "coin":
-				_collect("coin")
-				coop.send({"t": "coin"})
-			else:
-				coop.send({"t": "get", "k": p.kind})
-				Game.sfx("sfx_10_pickup_pow", -10, 0.1)
-			p.dead = true
+		else:
+			for mt in mates:
+				if mt.alive and p.position.distance_to(mt.position) < 56.0:
+					if p.kind == "coin":
+						_collect("coin")
+						coop.send({"t": "coin"})
+					else:
+						coop.send({"t": "get", "k": p.kind, "to": mt.slot})
+						Game.sfx("sfx_10_pickup_pow", -10, 0.1)
+					p.dead = true
+					break
 		if p.dead:
 			p.queue_free()
 			pickups.remove_at(i)
@@ -1149,8 +1216,11 @@ func _finish(win: bool) -> void:
 	var stars := 3 if hp_lost <= 1 else (2 if hp_lost <= 3 else 1)
 	var kill_pct := int(100.0 * kills / maxf(1, spawned))
 	if win:
-		if mate:
-			score += (player.hp + mate.hp) * 1000   # 連線雙打：兩人剩餘血量一起算（兩邊算出來一樣）
+		if not mates.is_empty():
+			var hps: int = player.hp
+			for mt in mates:
+				hps += mt.hp
+			score += hps * 1000   # 連線：全員剩餘血量一起算（每台算出來一樣）
 		else:
 			score += player.hp * 2000
 		Game.play_bgm("bgm_06_victory_jingle", false)
@@ -1212,17 +1282,19 @@ func _autopilot(d: float) -> void:
 	var tx := 360.0 + sin(play_time * 0.9) * 220.0
 	if boss:
 		tx = boss.position.x + sin(play_time * 2.0) * 60.0
-	if mate:
-		# 連線雙打測試：加入方第 12 秒故意倒下，房主飛過去救；定時截圖
-		if guest and play_time > 12.0 and not shots_taken.has("_down"):
+	if not mates.is_empty():
+		# 連線測試：1P（第一位加入方）第 12 秒故意倒下，其他人飛過去救；定時截圖
+		if guest and my_slot == 1 and play_time > 12.0 and not shots_taken.has("_down"):
 			shots_taken["_down"] = true
 			player.hp = 1
 			Game.autotest_die = true
 			_player_hit()
 			Game.autotest_die = false
-		if mate.down:
-			player.position = player.position.move_toward(mate.position + Vector2(0, 30), 500.0 * d)
-			tx = player.position.x
+		for mt in mates:
+			if mt.down:
+				player.position = player.position.move_toward(mt.position + Vector2(0, 30), 500.0 * d)
+				tx = player.position.x
+				break
 		for k in [["c1", 9.0], ["c2_down", 13.5], ["c3_rescue", 16.5], ["c4", 30.0]]:
 			if play_time > k[1] and not shots_taken.has(k[0]):
 				shots_taken[k[0]] = true
@@ -1301,7 +1373,7 @@ func _gif_frame(name: String) -> void:
 func _shot(name: String) -> void:
 	await RenderingServer.frame_post_draw
 	DirAccess.make_dir_recursive_absolute("/tmp/sb_shots")
-	var pre := ("%s_" % Game.coop.role) if not Game.coop.is_empty() else ""
+	var pre := ("%s%d_" % [Game.coop.role, my_slot]) if not Game.coop.is_empty() else ""
 	get_viewport().get_texture().get_image().save_png("/tmp/sb_shots/%s%s_stage%02d.png" % [pre, name, stage_index + 1])
 	print("SHOT ", name, " score=", score, " kills=", kills, "/", spawned, " power=", player.power, " t=", play_time)
 
@@ -1320,6 +1392,8 @@ func hurt(tg, dmg: float) -> void:
 			_boss_killed()
 		else:
 			hud.set_boss_hp(boss.hp / boss.max_hp)
+	elif tg.get_script() == BossScript:
+		return   # 已經打倒的魔王（毒、連鎖閃電還掛著）不再結算
 	elif not tg.dead:
 		if tg.damage(dmg):
 			_enemy_killed(tg)
@@ -1390,7 +1464,7 @@ func _update_poison(d: float) -> void:
 		var pz: Array = poisons[i]
 		var tg = pz[0]
 		pz[2] -= d
-		if pz[2] <= 0.0 or not is_instance_valid(tg) or (tg != boss and tg.dead):
+		if pz[2] <= 0.0 or not is_instance_valid(tg) or (tg != boss and (tg.dead or tg.get_script() == BossScript)):
 			poisons.remove_at(i)
 			continue
 		var dps: float = pz[1]

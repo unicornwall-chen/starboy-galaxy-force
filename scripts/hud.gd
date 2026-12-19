@@ -238,15 +238,19 @@ func _process(d: float) -> void:
 
 func refresh() -> void:
 	var pl = stage.player
-	if stage.mate:
+	if not stage.mates.is_empty():
 		if mate_l == null:
-			mate_l = Game.label("", 18, Color(0.7, 0.95, 1), 4)
-			mate_l.position = Vector2(14, 150)
+			mate_l = Game.label("", 17, Color(0.7, 0.95, 1), 4)
+			mate_l.position = Vector2(14, 148)
+			mate_l.add_theme_constant_override("line_spacing", -4)
 			root.add_child(mate_l)
-		var mt = stage.mate
-		mate_l.text = "P%d %s  %s" % [1 if stage.guest else 2, Game.PILOTS[mt.pilot_id].name,
-			"DOWN!" if mt.down else "HP " + "|".repeat(maxi(0, mt.hp))]
-		mate_l.modulate = Color(1, 0.4, 0.4) if mt.down else Color.WHITE
+		var lines: Array = []
+		for mt in stage.mates:
+			lines.append("%dP %s  %s" % [mt.slot + 1, Game.PILOTS[mt.pilot_id].name,
+				"DOWN!" if mt.down else "HP " + "|".repeat(maxi(0, mt.hp))])
+		mate_l.text = "\n".join(lines)
+		if boss_box:
+			boss_box.position.y = 178.0 + 24.0 * stage.mates.size()   # 隊友名單下方才放魔王血條
 	elif mate_l:
 		mate_l.text = ""
 	score_l.text = "SCORE %d" % stage.score
